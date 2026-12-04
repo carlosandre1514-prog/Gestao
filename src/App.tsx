@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   LayoutDashboard, ArrowLeftRight, Wallet, CreditCard, Tags, PiggyBank, Target, ChartNoAxesCombined,
-  Settings, Bell, Search, Plus, ArrowDownLeft, ArrowUpRight, Crown, Menu, X, CircleAlert, RefreshCw, LogOut
+  Settings, Bell, Search, Plus, ArrowDownLeft, ArrowUpRight, Crown, Menu, X, CircleAlert, RefreshCw
 } from 'lucide-react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 import { currentMonthLocal, expensesByCategory, money, monthlySeries, totals } from './lib/finance'
 import type { Transaction } from './types'
 import TransactionModal from './components/TransactionModal'
-import Auth from './components/Auth'
 
 const nav = [
   ['Dashboard', LayoutDashboard], ['Movimentações', ArrowLeftRight], ['Contas', Wallet],
@@ -26,33 +25,35 @@ export default function App() {
   const [search, setSearch] = useState('')
   const [mobileNav, setMobileNav] = useState(false)
   const [showBalance, setShowBalance] = useState(true)
-  const [userEmail, setUserEmail] = useState<string | null>(null)
   const [authReady, setAuthReady] = useState(!supabase)
-  const [recovery, setRecovery] = useState(false)
+  const [authError, setAuthError] = useState('')
 
+  // Sem tela de login: cada navegador recebe uma conta anônima automática (mantém o RLS ativo).
   useEffect(() => {
     if (!supabase) return
-    void supabase.auth.getSession().then(({ data }) => { setUserEmail(data.session?.user.email ?? null); setAuthReady(true) })
-    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'PASSWORD_RECOVERY') setRecovery(true)
-      setUserEmail(session?.user.email ?? null)
+    const client = supabase
+    void (async () => {
+      const { data } = await client.auth.getSession()
+      if (!data.session) {
+        const { error } = await client.auth.signInAnonymously()
+        if (error) setAuthError(error.message)
+      }
       setAuthReady(true)
-    })
-    return () => sub.subscription.unsubscribe()
+    })()
   }, [])
 
   const load = useCallback(async () => {
     if (!supabase) { setLoading(false); return }
     setLoading(true); setError('')
     const { data: auth } = await supabase.auth.getUser()
-    if (!auth.user) { setItems([]); setLoading(false); return }
+    if (!auth.user) { setItems([]); setError(authError || 'Não foi possível iniciar a sessão. Ative "Allow anonymous sign-ins" no Supabase.'); setLoading(false); return }
     const { data, error: queryError } = await supabase.from('transactions').select('*').order('occurred_on', { ascending: false }).order('created_at', { ascending: false })
     if (queryError) setError(queryError.message)
     else setItems((data ?? []) as Transaction[])
     setLoading(false)
   }, [])
 
-  useEffect(() => { if (authReady) void load() }, [load, authReady, userEmail])
+  useEffect(() => { if (authReady) void load() }, [load, authReady, authError])
 
   const visibleItems = useMemo(() => {
     const [year, m] = month.split('-').map(Number)
@@ -79,10 +80,8 @@ export default function App() {
 
   const monthLabel = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(new Date(`${month}-15T12:00:00`))
   const configMissing = !isSupabaseConfigured
-  const signOut = () => { void supabase?.auth.signOut(); setItems([]) }
 
   if (supabase && !authReady) return <div className="auth-screen"><div className="empty-state">Carregando...</div></div>
-  if (supabase && (!userEmail || recovery)) return <Auth recovery={recovery} onRecovered={() => setRecovery(false)} />
 
   return <div className="app-shell">
     <aside className={`sidebar ${mobileNav ? 'open' : ''}`}>
@@ -93,7 +92,7 @@ export default function App() {
     </aside>
     {mobileNav && <div className="nav-scrim" onClick={() => setMobileNav(false)} />}
     <main className="main">
-      <header className="topbar"><button className="mobile-menu icon-button" onClick={() => setMobileNav(true)}><Menu/></button><div className="search-box"><Search size={18}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por movimentações, categorias..." /></div><div className="top-actions"><button className="icon-button notification" aria-label="Notificações"><Bell size={19}/></button><div className="profile"><div className="avatar">{(userEmail ?? 'F')[0].toUpperCase()}</div><div><strong>{userEmail ?? 'Minha conta'}</strong><span><i/> Área financeira</span></div>{userEmail && <button className="icon-button" aria-label="Sair" title="Sair" onClick={signOut}><LogOut size={17}/></button>}</div></div></header>
+      <header className="topbar"><button className="mobile-menu icon-button" onClick={() => setMobileNav(true)}><Menu/></button><div className="search-box"><Search size={18}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por movimentações, categorias..." /></div><div className="top-actions"><button className="icon-button notification" aria-label="Notificações"><Bell size={19}/></button><div className="profile"><div className="avatar">F</div><div><strong>Minha conta</strong><span><i/> Área financeira</span></div></div></div></header>
 
       <section className="welcome-row"><div><span className="eyebrow">VISÃO GERAL</span><h1>{active === 'Dashboard' ? 'Seu financeiro, em um só lugar.' : active}</h1><p>Acompanhe suas finanças com clareza e controle.</p></div><div className="toolbar"><label className="month-picker"><span>Período</span><input type="month" value={month} onChange={e => setMonth(e.target.value)} /></label><button className="button primary add-button" onClick={() => setModal(true)}><Plus size={17}/> Novo lançamento</button></div></section>
 
