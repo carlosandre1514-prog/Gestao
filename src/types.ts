@@ -4,7 +4,6 @@ export type TransactionSource = 'manual' | 'import' | 'receipt'
 
 export interface Transaction {
   id: string
-  user_id: string
   profile_id: string | null
   kind: TransactionKind
   description: string
@@ -21,11 +20,10 @@ export interface Transaction {
   created_at: string
 }
 
-export type TransactionInput = Omit<Transaction, 'id' | 'user_id' | 'profile_id' | 'created_at'>
+export type TransactionInput = Omit<Transaction, 'id' | 'profile_id' | 'created_at'>
 
 export interface FinanceProfile {
   id: string
-  user_id: string
   name: string
   emoji: string
   opening_balance: number
@@ -35,7 +33,6 @@ export interface FinanceProfile {
 
 export interface Goal {
   id: string
-  user_id: string
   profile_id: string
   name: string
   target: number

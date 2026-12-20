@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
-import { supabase } from './supabase'
+import { db, deleteReceipt, newId, nowIso, requestPersistence } from './db'
 import type { FinanceProfile, Goal, Transaction, TransactionInput } from '../types'
 
 const ACTIVE_KEY = 'finora.activeProfile'
 
-/** Carrega perfis, lançamentos e metas do usuário (RLS garante que só vêm os dados dele). */
-export function useFinance(enabled: boolean) {
-  const [userId, setUserId] = useState<string | null>(null)
+const byDateDesc = (a: Transaction, b: Transaction) =>
+  b.occurred_on.localeCompare(a.occurred_on) || (b.occurred_time ?? '').localeCompare(a.occurred_time ?? '') || b.created_at.localeCompare(a.created_at)
+
+/** Lê e grava tudo no banco interno do aparelho (IndexedDB). */
+export function useFinance() {
   const [profiles, setProfiles] = useState<FinanceProfile[]>([])
   const [activeId, setActiveIdState] = useState<string | null>(() => localStorage.getItem(ACTIVE_KEY))
   const [items, setItems] = useState<Transaction[]>([])
@@ -16,132 +18,110 @@ export function useFinance(enabled: boolean) {
 
   const setActiveId = (id: string) => { localStorage.setItem(ACTIVE_KEY, id); setActiveIdState(id) }
 
-  const loadProfiles = useCallback(async () => {
-    if (!supabase) return null
-    const { data: auth } = await supabase.auth.getUser()
-    if (!auth.user) throw new Error('Não foi possível iniciar a sessão. Ative "Allow anonymous sign-ins" no Supabase.')
-    setUserId(auth.user.id)
-    let { data, error } = await supabase.from('finance_profiles').select('*').order('created_at')
-    if (error) throw error
-    if (!data?.length) {
-      // Primeiro acesso: cria o perfil "Pessoal" e adota lançamentos antigos sem perfil.
-      const created = await supabase.from('finance_profiles').insert({ user_id: auth.user.id, name: 'Pessoal', emoji: '🏠' }).select().single()
-      if (created.error) throw created.error
-      await supabase.from('transactions').update({ profile_id: created.data.id }).is('profile_id', null)
-      data = [created.data]
-    }
-    setProfiles(data as FinanceProfile[])
-    const stored = localStorage.getItem(ACTIVE_KEY)
-    const chosen = data.find(p => p.id === stored)?.id ?? data[0].id
-    setActiveId(chosen)
-    return chosen as string
-  }, [])
-
   const loadData = useCallback(async (profileId: string) => {
-    if (!supabase) return
-    const [tx, gl] = await Promise.all([
-      supabase.from('transactions').select('*').eq('profile_id', profileId).order('occurred_on', { ascending: false }).order('occurred_time', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }),
-      supabase.from('goals').select('*').eq('profile_id', profileId).order('created_at'),
-    ])
-    if (tx.error) throw tx.error
-    if (gl.error) throw gl.error
-    setItems((tx.data ?? []) as Transaction[])
-    setGoals((gl.data ?? []) as Goal[])
+    const d = await db()
+    const [tx, gl] = await Promise.all([d.getAllFromIndex('transactions', 'by_profile', profileId), d.getAllFromIndex('goals', 'by_profile', profileId)])
+    setItems(tx.sort(byDateDesc))
+    setGoals(gl.sort((a, b) => a.created_at.localeCompare(b.created_at)))
   }, [])
 
   const reload = useCallback(async () => {
-    if (!supabase || !enabled) { setLoading(false); return }
     setLoading(true); setError('')
     try {
-      const id = await loadProfiles()
-      if (id) await loadData(id)
-    } catch (e) { setError((e as { message?: string }).message ?? 'Erro ao carregar.') }
+      void requestPersistence()
+      const d = await db()
+      let list = await d.getAll('profiles')
+      if (!list.length) {
+        const first: FinanceProfile = { id: newId(), name: 'Pessoal', emoji: '🏠', opening_balance: 0, monthly_goal: 0, created_at: nowIso() }
+        await d.put('profiles', first)
+        list = [first]
+      }
+      list.sort((a, b) => a.created_at.localeCompare(b.created_at))
+      setProfiles(list)
+      const chosen = list.find(p => p.id === localStorage.getItem(ACTIVE_KEY))?.id ?? list[0].id
+      setActiveId(chosen)
+      await loadData(chosen)
+    } catch (e) { setError((e as Error).message || 'Não foi possível abrir os dados do aparelho.') }
     setLoading(false)
-  }, [enabled, loadProfiles, loadData])
+  }, [loadData])
 
   useEffect(() => { void reload() }, [reload])
 
   async function switchProfile(id: string) {
-    setActiveId(id); setLoading(true)
-    try { await loadData(id) } catch (e) { setError((e as { message?: string }).message ?? 'Erro ao carregar.') }
-    setLoading(false)
+    setActiveId(id)
+    await loadData(id)
   }
-
   function need() {
-    if (!supabase || !userId || !activeId) throw new Error('Configure o Supabase antes de salvar.')
-    return { db: supabase, userId, profileId: activeId }
+    if (!activeId) throw new Error('Nenhum perfil selecionado.')
+    return activeId
   }
   const refresh = async () => { if (activeId) await loadData(activeId) }
 
   async function saveTransaction(data: TransactionInput, id?: string) {
-    const { db, userId, profileId } = need()
-    const res = id
-      ? await db.from('transactions').update(data).eq('id', id)
-      : await db.from('transactions').insert({ ...data, user_id: userId, profile_id: profileId })
-    if (res.error) throw res.error
+    const profileId = need()
+    const d = await db()
+    const prev = id ? await d.get('transactions', id) : undefined
+    await d.put('transactions', { ...data, id: id ?? newId(), profile_id: prev?.profile_id ?? profileId, created_at: prev?.created_at ?? nowIso() })
     await refresh()
   }
   async function insertMany(rows: TransactionInput[]) {
-    const { db, userId, profileId } = need()
-    for (let i = 0; i < rows.length; i += 500) {
-      const { error } = await db.from('transactions').insert(rows.slice(i, i + 500).map(r => ({ ...r, user_id: userId, profile_id: profileId })))
-      if (error) throw error
-    }
+    const profileId = need()
+    const tx = (await db()).transaction('transactions', 'readwrite')
+    const at = nowIso()
+    for (const r of rows) await tx.store.put({ ...r, id: newId(), profile_id: profileId, created_at: at })
+    await tx.done
     await refresh()
   }
-  async function deleteTransaction(tx: Transaction) {
-    const { db } = need()
-    const { error } = await db.from('transactions').delete().eq('id', tx.id)
-    if (error) throw error
-    if (tx.receipt_path) await db.storage.from('receipts').remove([tx.receipt_path])
+  async function deleteTransaction(t: Transaction) {
+    await (await db()).delete('transactions', t.id)
+    if (t.receipt_path) await deleteReceipt(t.receipt_path)
     await refresh()
   }
-  async function togglePaid(tx: Transaction) {
-    const { db } = need()
-    setItems(list => list.map(x => (x.id === tx.id ? { ...x, is_paid: !x.is_paid } : x)))
-    const { error } = await db.from('transactions').update({ is_paid: !tx.is_paid }).eq('id', tx.id)
-    if (error) { setError(error.message); await refresh() }
+  async function togglePaid(t: Transaction) {
+    setItems(list => list.map(x => (x.id === t.id ? { ...x, is_paid: !x.is_paid } : x)))
+    await (await db()).put('transactions', { ...t, is_paid: !t.is_paid })
   }
 
   async function createProfile(name: string, emoji: string) {
-    const { db, userId } = need()
-    const { data, error } = await db.from('finance_profiles').insert({ user_id: userId, name, emoji }).select().single()
-    if (error) throw error
-    setProfiles(p => [...p, data as FinanceProfile])
-    await switchProfile(data.id)
+    const p: FinanceProfile = { id: newId(), name, emoji, opening_balance: 0, monthly_goal: 0, created_at: nowIso() }
+    await (await db()).put('profiles', p)
+    setProfiles(list => [...list, p])
+    await switchProfile(p.id)
   }
   async function updateProfile(id: string, patch: Partial<Pick<FinanceProfile, 'name' | 'emoji' | 'opening_balance' | 'monthly_goal'>>) {
-    const { db } = need()
-    const { error } = await db.from('finance_profiles').update(patch).eq('id', id)
-    if (error) throw error
+    const d = await db()
+    const cur = await d.get('profiles', id)
+    if (!cur) return
+    await d.put('profiles', { ...cur, ...patch })
     setProfiles(list => list.map(p => (p.id === id ? { ...p, ...patch } : p)))
   }
   async function deleteProfile(id: string) {
-    const { db } = need()
     if (profiles.length <= 1) throw new Error('Mantenha pelo menos um perfil.')
-    const { error } = await db.from('finance_profiles').delete().eq('id', id)
-    if (error) throw error
+    const d = await db()
+    const [txs, gls] = await Promise.all([d.getAllFromIndex('transactions', 'by_profile', id), d.getAllFromIndex('goals', 'by_profile', id)])
+    for (const t of txs) { await d.delete('transactions', t.id); if (t.receipt_path) await deleteReceipt(t.receipt_path) }
+    for (const g of gls) await d.delete('goals', g.id)
+    await d.delete('profiles', id)
     const rest = profiles.filter(p => p.id !== id)
     setProfiles(rest)
     await switchProfile(rest[0].id)
   }
 
   async function saveGoal(data: { name: string; target: number; saved: number; deadline: string | null }, id?: string) {
-    const { db, userId, profileId } = need()
-    const res = id ? await db.from('goals').update(data).eq('id', id) : await db.from('goals').insert({ ...data, user_id: userId, profile_id: profileId })
-    if (res.error) throw res.error
+    const profileId = need()
+    const d = await db()
+    const prev = id ? await d.get('goals', id) : undefined
+    await d.put('goals', { ...data, id: id ?? newId(), profile_id: prev?.profile_id ?? profileId, created_at: prev?.created_at ?? nowIso() })
     await refresh()
   }
   async function deleteGoal(id: string) {
-    const { db } = need()
-    const { error } = await db.from('goals').delete().eq('id', id)
-    if (error) throw error
+    await (await db()).delete('goals', id)
     await refresh()
   }
 
   const profile = profiles.find(p => p.id === activeId) ?? null
   return {
-    userId, profiles, profile, items, goals, loading, error, setError, reload,
+    profiles, profile, items, goals, loading, error, setError, reload,
     switchProfile, createProfile, updateProfile, deleteProfile,
     saveTransaction, insertMany, deleteTransaction, togglePaid, saveGoal, deleteGoal,
   }

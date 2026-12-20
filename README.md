@@ -1,45 +1,27 @@
-# Finora — gestão financeira pessoal
+# Finora — gestão financeira pessoal (100% no aparelho)
 
-Dashboard financeiro em React + TypeScript + Vite, com Supabase (banco, login anônimo e armazenamento das fotos).
+App de controle de gastos que roda no navegador do celular e se instala na tela inicial. **Todos os dados ficam salvos só no aparelho** (banco interno IndexedDB) — lançamentos, metas e fotos dos comprovantes. Não há conta, servidor nem nuvem, e o app funciona sem internet.
 
 ## O que ele faz
-- **Foto do comprovante → lançamento automático.** Tire a foto do cupom, nota fiscal, comprovante da maquininha ou do Pix. O sistema lê **onde foi gasto, valor, data, hora, forma de pagamento e categoria**; você confere e salva. A foto fica guardada junto do lançamento (aba **Comprovantes**).
-- **Importação de extrato e fatura** (CSV ou OFX de qualquer banco: Nubank, Inter, Itaú, Bradesco, Santander, BB, Caixa…), com tela de revisão: marcar/desmarcar linhas, editar data, descrição, tipo e categoria, e aplicar tipo/categoria em massa.
-- **Dashboard**: saldo em conta agora, receitas, despesas (com valor a pagar), lucro e meta do mês; gráficos de receitas × despesas (12 meses), comparativo mensal, despesas e entradas por categoria, e “onde você mais gasta”.
-- **Visão mensal ou anual**, com navegação entre meses.
-- **Movimentações** em abas — Entradas, Despesas no débito/Pix, Despesas no crédito — separadas em **fixas** e **variáveis**, com marcação de pago/recebido.
-- **Perfis financeiros** (ex.: Pessoal, Empresa, Conta conjunta), cada um com emoji, saldo inicial, meta e lançamentos próprios.
-- **Metas** com progresso e depósitos.
-- **Relatório / PDF do mês** (botão “Gerar PDF” usa a impressão do navegador → “Salvar como PDF”).
-- Botão flutuante de câmera no celular para lançar um gasto em segundos.
+- **Foto do comprovante → lançamento.** Tire a foto do cupom, nota, comprovante da maquininha ou do Pix: o app lê **onde foi gasto, valor, data, hora e forma de pagamento** e sugere a categoria. A leitura (OCR) acontece no próprio celular; a foto fica guardada junto com o gasto.
+- **Importação de extrato e fatura** (CSV ou OFX de qualquer banco), com tela de revisão e edição em massa.
+- **Dashboard**: saldo em conta, receitas, despesas (com valor a pagar), lucro, meta do mês e gráficos.
+- **Movimentações** em abas (Entradas, Débito/Pix, Crédito), com **fixas** e **variáveis** e marcação de pago.
+- **Perfis** (Pessoal, Empresa…), **Metas**, **Relatório / PDF do mês**.
+- **Backup e restauração**: gera um arquivo com tudo (inclusive fotos) para guardar onde quiser, e restaura em outro aparelho se trocar de celular.
 
-## Instalação
+## Como instalar no celular
+1. Abra o endereço do app (GitHub Pages) no navegador do celular.
+2. **Android (Chrome):** toque em **Instalar app** no topo, ou ⋮ → *Instalar app*.
+   **iPhone (Safari):** Compartilhar → *Adicionar à Tela de Início*.
+3. Pronto: ele abre como um aplicativo e funciona offline. Depois de instalado, o sistema protege os dados contra limpeza automática (veja em **Configurações → Seus dados**).
+
+**Importante:** desinstalar o app ou limpar os dados do navegador apaga tudo. Faça um backup de vez em quando (o app lembra a cada 30 dias).
+
+## Desenvolvimento
 ```bash
 npm install
-cp .env.example .env   # preencha VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY
-npm run dev
+npm run dev      # http://localhost:5173/Gestao/
+npm run build    # gera dist/ com o app + service worker offline + leitor de OCR
 ```
-
-## Banco de dados (Supabase)
-1. **SQL Editor** → execute `supabase/schema.sql` (pode rodar de novo; ele atualiza a versão anterior sem apagar dados).
-   Cria perfis, lançamentos, metas, o bucket privado `receipts` e as regras de segurança (RLS) — cada usuário só vê os próprios dados.
-2. **Authentication → Sign In / Providers** → ative **Allow anonymous sign-ins** (o app não tem tela de login; cada navegador recebe uma conta anônima).
-
-## Leitura dos comprovantes por IA (recomendado)
-A foto é analisada pela Edge Function `supabase/functions/analyze-receipt`, que usa o Claude (Anthropic) com visão.
-
-```bash
-npm i -g supabase            # ou use npx supabase
-supabase login
-supabase link --project-ref SEU-PROJETO
-supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
-supabase functions deploy analyze-receipt
-```
-A chave da Anthropic fica **só no servidor** (segredo da função), nunca no navegador. Crie a chave em console.anthropic.com.
-
-**Sem a função publicada**, o app continua funcionando: ele lê o texto da foto no próprio navegador (OCR com Tesseract) e tenta achar total, data, hora e estabelecimento. É gratuito, porém menos preciso — confira os campos antes de salvar.
-
-## Publicação (GitHub Pages)
-O workflow `.github/workflows/deploy.yml` publica a cada push na `main`, usando os segredos `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` do repositório.
-
-**Importante:** a chave `anon` é própria para uso no frontend quando o RLS está configurado. Nunca coloque a `service_role` no navegador.
+O deploy no GitHub Pages acontece a cada push na `main` (`.github/workflows/deploy.yml`).

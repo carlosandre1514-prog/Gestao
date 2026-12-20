@@ -1,4 +1,3 @@
-import { supabase } from './supabase'
 import { guessCategory } from './categories'
 import { parseAmount, parseDate } from './finance'
 import type { PaymentMethod } from '../types'
@@ -13,11 +12,11 @@ export interface ReceiptData {
   payment_method: PaymentMethod | 'unknown'
   description: string
   confidence: 'alta' | 'media' | 'baixa'
-  engine: 'claude' | 'ocr'
+  engine: 'ocr'
 }
 
 /** Reduz a foto (máx. 1600px, JPEG) para enviar rápido pelo celular. */
-export async function compressImage(file: File, maxSide = 1600): Promise<Blob> {
+export async function compressImage(file: File, maxSide = 1800): Promise<Blob> {
   const bitmap = await createImageBitmap(file)
   const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height))
   const canvas = document.createElement('canvas')
@@ -28,35 +27,47 @@ export async function compressImage(file: File, maxSide = 1600): Promise<Blob> {
   return new Promise((resolve, reject) => canvas.toBlob(b => (b ? resolve(b) : reject(new Error('Falha ao processar a imagem.'))), 'image/jpeg', 0.85))
 }
 
-const toBase64 = (blob: Blob) => new Promise<string>((resolve, reject) => {
-  const r = new FileReader()
-  r.onload = () => resolve(String(r.result).split(',')[1] ?? '')
-  r.onerror = () => reject(r.error)
-  r.readAsDataURL(blob)
-})
-
-/**
- * Analisa o comprovante. Primeiro tenta a IA (Edge Function `analyze-receipt`, com Claude);
- * se ela não estiver publicada/configurada, cai para OCR no próprio navegador (Tesseract).
- */
-export async function analyzeReceipt(image: Blob, onProgress?: (msg: string) => void): Promise<ReceiptData> {
-  if (supabase) {
-    onProgress?.('Lendo o comprovante com IA...')
-    const { data, error } = await supabase.functions.invoke('analyze-receipt', { body: { image: await toBase64(image), media_type: 'image/jpeg' } })
-    if (!error && data && !data.error) return data as ReceiptData
-    console.warn('analyze-receipt indisponível, usando OCR local:', error ?? data?.error)
+/** Aumenta o contraste e converte para tons de cinza — melhora bastante a leitura de cupons. */
+async function prepareForOcr(image: Blob): Promise<Blob> {
+  const bitmap = await createImageBitmap(image)
+  const canvas = document.createElement('canvas')
+  canvas.width = bitmap.width; canvas.height = bitmap.height
+  const ctx = canvas.getContext('2d')!
+  ctx.drawImage(bitmap, 0, 0); bitmap.close()
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height)
+  const px = img.data
+  let min = 255, max = 0
+  const gray = new Uint8ClampedArray(px.length / 4)
+  for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+    const g = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]
+    gray[j] = g; if (g < min) min = g; if (g > max) max = g
   }
-  return ocrFallback(image, onProgress)
+  const range = Math.max(1, max - min)
+  for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+    const v = Math.min(255, Math.max(0, ((gray[j] - min) / range) * 255 * 1.15 - 10))
+    px[i] = px[i + 1] = px[i + 2] = v
+  }
+  ctx.putImageData(img, 0, 0)
+  return new Promise((res, rej) => canvas.toBlob(b => (b ? res(b) : rej(new Error('Falha ao preparar a imagem.'))), 'image/png'))
 }
 
-async function ocrFallback(image: Blob, onProgress?: (msg: string) => void): Promise<ReceiptData> {
-  onProgress?.('Lendo o texto da foto (OCR)...')
+/**
+ * Lê o comprovante no próprio aparelho (OCR com Tesseract). Nenhuma imagem sai do celular:
+ * o leitor e o dicionário de português vêm junto com o app (pasta /ocr) e funcionam offline.
+ */
+export async function analyzeReceipt(image: Blob, onProgress?: (msg: string) => void): Promise<ReceiptData> {
+  onProgress?.('Preparando o leitor...')
   const { createWorker } = await import('tesseract.js')
+  const base = `${import.meta.env.BASE_URL}ocr`
   const worker = await createWorker('por', 1, {
-    logger: m => { if (m.status === 'recognizing text') onProgress?.(`Lendo o texto da foto... ${Math.round(m.progress * 100)}%`) },
+    workerPath: `${base}/worker.min.js`,
+    corePath: base,
+    langPath: base,
+    workerBlobURL: false,
+    logger: m => { if (m.status === 'recognizing text') onProgress?.(`Lendo o comprovante... ${Math.round(m.progress * 100)}%`) },
   })
   try {
-    const { data } = await worker.recognize(image)
+    const { data } = await worker.recognize(await prepareForOcr(image))
     return parseReceiptText(data.text)
   } finally {
     await worker.terminate()
@@ -100,18 +111,4 @@ export function parseReceiptText(text: string): ReceiptData {
     confidence: filled === 3 ? 'media' : 'baixa',
     engine: 'ocr',
   }
-}
-
-export async function uploadReceipt(userId: string, image: Blob) {
-  if (!supabase) throw new Error('Supabase não configurado.')
-  const path = `${userId}/${crypto.randomUUID()}.jpg`
-  const { error } = await supabase.storage.from('receipts').upload(path, image, { contentType: 'image/jpeg' })
-  if (error) throw error
-  return path
-}
-
-export async function receiptUrl(path: string) {
-  if (!supabase) return null
-  const { data } = await supabase.storage.from('receipts').createSignedUrl(path, 60 * 10)
-  return data?.signedUrl ?? null
 }

@@ -3,7 +3,7 @@ import { Image, Trash2, X } from 'lucide-react'
 import type { PaymentMethod, Transaction, TransactionInput, TransactionKind } from '../types'
 import { nowTimeLocal, parseAmount, todayLocal } from '../lib/finance'
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, METHOD_LABEL } from '../lib/categories'
-import { receiptUrl } from '../lib/receipt'
+import { receiptUrl } from '../lib/db'
 
 type Props = {
   initial?: Transaction | null

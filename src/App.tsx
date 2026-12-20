@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   LayoutDashboard, ArrowLeftRight, Camera, Target, ChartNoAxesCombined, Settings, Search, Plus, Menu, X,
-  CircleAlert, RefreshCw, FileUp, ChevronLeft, ChevronRight, ChevronDown, Check,
+  CircleAlert, RefreshCw, FileUp, ChevronLeft, ChevronRight, ChevronDown, Check, Download, Smartphone,
 } from 'lucide-react'
-import { isSupabaseConfigured, supabase } from './lib/supabase'
+import { exportBackup, lastBackupAt, markBackupDone } from './lib/db'
 import { currentMonthLocal, inMonth, inYear, monthLabel, shiftMonth } from './lib/finance'
 import { useFinance } from './lib/useFinance'
 import type { Transaction, TransactionInput } from './types'
@@ -13,7 +13,9 @@ import ImportModal from './components/ImportModal'
 import ProfileModal from './components/ProfileModal'
 import Dashboard from './components/Dashboard'
 import TransactionsView from './components/TransactionsView'
-import { GoalsView, ReceiptsView, ReportView, SettingsView } from './components/OtherViews'
+import { GoalsView, ReceiptsView, ReportView, SettingsView, shareOrDownload } from './components/OtherViews'
+
+type InstallPrompt = Event & { prompt: () => Promise<void> }
 
 const nav = [
   ['Dashboard', LayoutDashboard], ['Movimentações', ArrowLeftRight], ['Comprovantes', Camera],
@@ -29,8 +31,8 @@ const TITLES: Record<Page, string> = {
 type Modal = { type: 'tx'; tx?: Transaction | null; defaults?: Partial<TransactionInput> } | { type: 'receipt' } | { type: 'import' } | { type: 'profile' } | null
 
 export default function App() {
-  const [authReady, setAuthReady] = useState(!supabase)
-  const [authError, setAuthError] = useState('')
+  const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null)
+  const [backupDismissed, setBackupDismissed] = useState(false)
   const [modal, setModal] = useState<Modal>(null)
   const [active, setActive] = useState<Page>('Dashboard')
   const [period, setPeriod] = useState(currentMonthLocal())
@@ -41,18 +43,11 @@ export default function App() {
   const [profileMenu, setProfileMenu] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
 
-  // Sem tela de login: cada navegador recebe uma conta anônima automática (mantém o RLS ativo).
+  // Botão "Instalar app" (Android/Chrome). No iPhone: Compartilhar → Adicionar à Tela de Início.
   useEffect(() => {
-    if (!supabase) return
-    const client = supabase
-    void (async () => {
-      const { data } = await client.auth.getSession()
-      if (!data.session) {
-        const { error } = await client.auth.signInAnonymously()
-        if (error) setAuthError(error.message)
-      }
-      setAuthReady(true)
-    })()
+    const onPrompt = (e: Event) => { e.preventDefault(); setInstallPrompt(e as InstallPrompt) }
+    window.addEventListener('beforeinstallprompt', onPrompt)
+    return () => window.removeEventListener('beforeinstallprompt', onPrompt)
   }, [])
 
   useEffect(() => {
@@ -61,7 +56,7 @@ export default function App() {
     return () => document.removeEventListener('mousedown', close)
   }, [])
 
-  const fin = useFinance(authReady && isSupabaseConfigured)
+  const fin = useFinance()
   const year = Number(period.slice(0, 4))
 
   const visibleItems = useMemo(() => {
@@ -74,12 +69,14 @@ export default function App() {
   }, [fin.items, search])
 
   const periodLabel = mode === 'month' ? monthLabel(period) : `Ano de ${year}`
-  const configMissing = !isSupabaseConfigured
-  const error = authError || fin.error
+  const error = fin.error
+  const last = lastBackupAt()
+  const needsBackup = !backupDismissed && fin.items.length >= 15 && (!last || Date.now() - new Date(last).getTime() > 30 * 864e5)
+  async function quickBackup() {
+    try { await shareOrDownload(await exportBackup()); markBackupDone(); setBackupDismissed(true) } catch { /* cancelado */ }
+  }
   const go = (page: string) => { setActive(page as Page); setMobileNav(false) }
   const openReceipt = () => setModal({ type: 'receipt' })
-
-  if (supabase && !authReady) return <div className="auth-screen"><div className="empty-state">Carregando...</div></div>
 
   return <div className="app-shell">
     <aside className={`sidebar ${mobileNav ? 'open' : ''}`}>
@@ -95,6 +92,7 @@ export default function App() {
         <button className="mobile-menu icon-button" onClick={() => setMobileNav(true)} aria-label="Abrir menu"><Menu/></button>
         <div className="search-box"><Search size={18}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por descrição, local ou categoria..." /></div>
         <div className="top-actions">
+          {installPrompt && <button className="button secondary install-btn" onClick={() => { void installPrompt.prompt(); setInstallPrompt(null) }}><Smartphone size={15}/> Instalar app</button>}
           <div className="profile-switch" ref={menuRef}>
             <button className="profile" onClick={() => setProfileMenu(v => !v)} aria-haspopup="menu" aria-expanded={profileMenu}>
               <div className="avatar">{fin.profile?.emoji ?? 'F'}</div><div><strong>{fin.profile?.name ?? 'Minha conta'}</strong><span><i/> Perfil financeiro</span></div><ChevronDown size={15}/>
@@ -126,7 +124,7 @@ export default function App() {
         </div>
       </section>
 
-      {configMissing && <div className="notice"><CircleAlert size={18}/><div><strong>Conecte seu Supabase para começar.</strong><span>Configure as variáveis do arquivo .env conforme o README. Nenhum dado fictício será exibido.</span></div></div>}
+      {needsBackup && <div className="notice"><Download size={18}/><div><strong>Que tal fazer um backup?</strong><span>{last ? 'Seu último backup tem mais de 30 dias.' : 'Você ainda não fez nenhum backup.'} Os dados ficam só neste aparelho — guarde uma cópia por segurança.</span></div><button className="button secondary" onClick={() => void quickBackup()}>Fazer backup</button><button className="icon-button" onClick={() => setBackupDismissed(true)} aria-label="Agora não"><X size={15}/></button></div>}
       {error && <div className="notice error"><CircleAlert size={18}/><div><strong>Algo deu errado.</strong><span>{error}</span></div><button className="icon-button" onClick={() => { fin.setError(''); void fin.reload() }} aria-label="Tentar de novo"><RefreshCw size={17}/></button></div>}
       {search && <div className="notice neutral"><Search size={16}/><div><span>{visibleItems.length} resultado(s) para “{search}” no período · {searchedAll.length} no total</span></div><button className="text-button" onClick={() => setSearch('')}>Limpar</button></div>}
 
@@ -143,7 +141,7 @@ export default function App() {
     <button className="fab" onClick={openReceipt} aria-label="Fotografar comprovante"><Camera size={24}/></button>
 
     {modal?.type === 'tx' && <TransactionModal initial={modal.tx} defaults={modal.defaults} onClose={() => setModal(null)} onSave={fin.saveTransaction} onDelete={fin.deleteTransaction}/>}
-    {modal?.type === 'receipt' && <ReceiptModal userId={fin.userId} onClose={() => setModal(null)} onSave={d => fin.saveTransaction(d)}/>}
+    {modal?.type === 'receipt' && <ReceiptModal onClose={() => setModal(null)} onSave={d => fin.saveTransaction(d)}/>}
     {modal?.type === 'import' && <ImportModal onClose={() => setModal(null)} onImport={fin.insertMany}/>}
     {modal?.type === 'profile' && <ProfileModal onClose={() => setModal(null)} onCreate={fin.createProfile}/>}
   </div>

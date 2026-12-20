@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Camera, Printer, Target, Trash2 } from 'lucide-react'
+import { Camera, Download, Printer, ShieldCheck, ShieldAlert, Target, Trash2, Upload } from 'lucide-react'
 import type { FinanceProfile, Goal, Transaction } from '../types'
 import { byCategory, fmtDate, money, parseAmount, totals } from '../lib/finance'
 import { METHOD_LABEL } from '../lib/categories'
-import { receiptUrl } from '../lib/receipt'
+import { exportBackup, importBackup, lastBackupAt, markBackupDone, receiptUrl, storageInfo } from '../lib/db'
 import { EMOJIS } from './ProfileModal'
 
 /* ───────────── Comprovantes ───────────── */
@@ -126,12 +126,58 @@ export function SettingsView({ profile, onUpdate, onDelete, canDelete }: { profi
       <label>Meta de receita do mês (R$)<input inputMode="decimal" value={goal} onChange={e => setGoal(e.target.value)}/></label>
       <div className="inline-actions">{msg && <span className="muted">{msg}</span>}{canDelete && <button type="button" className="button ghost danger" onClick={() => { if (confirm(`Excluir o perfil "${profile.name}" e TODOS os lançamentos dele?`)) void onDelete() }}><Trash2 size={14}/> Excluir perfil</button>}<button className="button primary">Salvar</button></div>
     </form>
-    <article className="panel glass help-panel">
-      <h2>Leitura de comprovantes por IA</h2>
-      <p>A foto é analisada pela função <code>analyze-receipt</code> do Supabase usando o Claude, que identifica onde foi gasto, valor, data, hora, forma de pagamento e categoria.</p>
-      <p>Se a função não estiver publicada, o app usa leitura de texto (OCR) no próprio navegador — funciona, mas é menos precisa. Veja o README para ativar a IA.</p>
-      <h2>Importação</h2>
-      <p>Extratos e faturas em CSV ou OFX de qualquer banco. Você revisa tudo antes de importar.</p>
-    </article>
+    <DataPanel/>
   </section>
+}
+
+/* ───────────── Seus dados: armazenamento local e backup ───────────── */
+export async function shareOrDownload(file: File) {
+  const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean }
+  if (nav.canShare?.({ files: [file] })) {
+    try { await nav.share({ files: [file], title: 'Backup do Finora' }); return } catch (e) { if ((e as Error).name === 'AbortError') throw e }
+  }
+  const url = URL.createObjectURL(file)
+  const a = Object.assign(document.createElement('a'), { href: url, download: file.name })
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+
+const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} MB`
+
+function DataPanel() {
+  const [info, setInfo] = useState<{ persisted: boolean; usage: number; quota: number } | null>(null)
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [last, setLast] = useState(lastBackupAt())
+  useEffect(() => { void storageInfo().then(setInfo) }, [])
+
+  async function backup() {
+    setBusy(true); setMsg('')
+    try { await shareOrDownload(await exportBackup()); markBackupDone(); setLast(lastBackupAt()); setMsg('Backup gerado ✓') }
+    catch (e) { if ((e as Error).name !== 'AbortError') setMsg((e as Error).message) }
+    setBusy(false)
+  }
+  async function restore(file: File | undefined) {
+    if (!file || !confirm('Restaurar este backup? Os dados atuais do aparelho serão substituídos pelos do arquivo.')) return
+    setBusy(true); setMsg('')
+    try { const r = await importBackup(file); alert(`Backup restaurado: ${r.transactions} lançamentos em ${r.profiles} perfil(is).`); location.reload() }
+    catch (e) { setMsg((e as Error).message); setBusy(false) }
+  }
+
+  return <article className="panel glass help-panel">
+    <h2>Seus dados</h2>
+    <p>Tudo — lançamentos, metas e fotos dos comprovantes — fica salvo <b>só neste aparelho</b>, no banco interno do app. Nada é enviado para a internet, e o app funciona sem conexão.</p>
+    {info && <div className={`storage-status ${info.persisted ? 'ok' : 'warn'}`}>
+      {info.persisted ? <ShieldCheck size={18}/> : <ShieldAlert size={18}/>}
+      <div><strong>{info.persisted ? 'Armazenamento protegido' : 'Armazenamento não protegido'}</strong>
+        <span>{info.persisted ? 'O sistema não vai apagar estes dados por falta de espaço.' : 'Instale o app na tela inicial para o celular proteger os dados.'} Usando {mb(info.usage)}.</span></div>
+    </div>}
+    <p className="muted small">Atenção: desinstalar o app ou limpar os dados do navegador apaga tudo. Por isso, faça um backup de vez em quando e guarde o arquivo onde quiser.</p>
+    <div className="data-actions">
+      <button className="button primary" onClick={() => void backup()} disabled={busy}><Download size={15}/> Fazer backup</button>
+      <label className={`button secondary ${busy ? 'disabled' : ''}`}><Upload size={15}/> Restaurar backup<input type="file" accept="application/json,.json" hidden onChange={e => void restore(e.target.files?.[0])}/></label>
+    </div>
+    <span className="muted small">{last ? `Último backup: ${new Date(last).toLocaleString('pt-BR')}` : 'Nenhum backup feito ainda.'}</span>
+    {msg && <span className="muted small">{msg}</span>}
+  </article>
 }

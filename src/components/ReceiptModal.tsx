@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Camera, ImagePlus, Loader2, RotateCcw, Sparkles, X } from 'lucide-react'
 import type { PaymentMethod, TransactionInput } from '../types'
-import { analyzeReceipt, compressImage, uploadReceipt, type ReceiptData } from '../lib/receipt'
+import { analyzeReceipt, compressImage, type ReceiptData } from '../lib/receipt'
+import { saveReceiptBlob } from '../lib/db'
 import { EXPENSE_CATEGORIES, METHOD_LABEL } from '../lib/categories'
 import { parseAmount, todayLocal } from '../lib/finance'
 
 type Props = {
-  userId: string | null
   onClose: () => void
   onSave: (data: TransactionInput) => Promise<void>
 }
 
 type Step = 'pick' | 'reading' | 'review'
 
-export default function ReceiptModal({ userId, onClose, onSave }: Props) {
+export default function ReceiptModal({ onClose, onSave }: Props) {
   const camRef = useRef<HTMLInputElement>(null)
   const galRef = useRef<HTMLInputElement>(null)
   const [step, setStep] = useState<Step>('pick')
@@ -69,7 +69,7 @@ export default function ReceiptModal({ userId, onClose, onSave }: Props) {
     if (!merchant.trim() && !description.trim()) { setError('Informe onde foi gasto.'); return }
     setSaving(true); setError('')
     try {
-      const receipt_path = blob && userId ? await uploadReceipt(userId, blob) : null
+      const receipt_path = blob ? await saveReceiptBlob(blob) : null
       await onSave({
         kind: 'expense', description: description.trim() || `Compra em ${merchant.trim()}`, merchant: merchant.trim() || null,
         amount: Math.abs(value), category, occurred_on: date, occurred_time: time || null, method,
@@ -85,7 +85,7 @@ export default function ReceiptModal({ userId, onClose, onSave }: Props) {
       <div className="modal-head"><div><span className="eyebrow">COMPROVANTE</span><h2>{step === 'review' ? 'Confira os dados' : 'Enviar foto do comprovante'}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Fechar"><X size={19}/></button></div>
 
       {step === 'pick' && <>
-        <p className="modal-sub">Tire uma foto do cupom, nota fiscal, comprovante da maquininha ou do Pix. O sistema lê <b>onde foi gasto</b>, o <b>valor</b>, a <b>data</b> e a <b>hora</b> — você só confere e salva.</p>
+        <p className="modal-sub">Tire uma foto do cupom, nota fiscal, comprovante da maquininha ou do Pix. O app lê <b>onde foi gasto</b>, o <b>valor</b>, a <b>data</b> e a <b>hora</b> — você só confere e salva. A leitura é feita no próprio celular; a foto não sai dele.</p>
         <div className="capture-grid">
           <button type="button" className="capture-btn primary" onClick={() => camRef.current?.click()}><Camera size={30}/><strong>Tirar foto</strong><span>Abre a câmera do celular</span></button>
           <button type="button" className="capture-btn" onClick={() => galRef.current?.click()}><ImagePlus size={30}/><strong>Escolher imagem</strong><span>Da galeria ou do computador</span></button>
@@ -103,7 +103,7 @@ export default function ReceiptModal({ userId, onClose, onSave }: Props) {
       {step === 'review' && <form className="receipt-review" onSubmit={submit}>
         {preview && <img src={preview} alt="Comprovante" className="receipt-preview"/>}
         <div className="receipt-fields">
-          {result && <div className={`ai-badge ${result.confidence}`}><Sparkles size={13}/> {result.engine === 'claude' ? 'Lido por IA' : 'Lido por OCR'} · confiança {result.confidence}</div>}
+          {result && <div className={`ai-badge ${result.confidence}`}><Sparkles size={13}/> Lido no aparelho · confiança {result.confidence}</div>}
           <label>Onde foi gasto<input value={merchant} onChange={e => setMerchant(e.target.value)} placeholder="Nome do estabelecimento"/></label>
           <label>Descrição<input value={description} onChange={e => setDescription(e.target.value)}/></label>
           <div className="form-row">
