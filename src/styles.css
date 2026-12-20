@@ -98,14 +98,17 @@ select{font:inherit}
 /* Perfil */
 .profile-switch{position:relative}
 .profile-switch .profile{background:none;border:0;border-left:1px solid var(--line);text-align:left;cursor:pointer}
-.profile-switch .avatar{font-size:18px}
+.profile-switch .avatar{color:#fff}
 .menu{position:absolute;right:0;top:calc(100% + 8px);min-width:230px;border-radius:12px;padding:6px;z-index:20;display:grid}
 .menu button{display:flex;align-items:center;gap:9px;background:none;border:0;padding:9px 10px;border-radius:8px;font-size:12px;color:#e6dcf5;text-align:left}
 .menu button:hover{background:rgba(155,77,255,.14)}.menu button svg:last-child{margin-left:auto;color:#b98aff}
 .menu hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
-.emoji-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:6px}
-.emoji-grid button{background:rgba(255,255,255,.04);border:1px solid transparent;border-radius:9px;padding:7px 0;font-size:18px}
-.emoji-grid button.on{border-color:#a45aff;background:rgba(155,77,255,.2)}
+.icon-grid{display:grid;grid-template-columns:repeat(10,1fr);gap:6px}
+.icon-grid button{display:grid;place-items:center;background:rgba(255,255,255,.04);border:1px solid transparent;border-radius:9px;padding:9px 0;color:#c8b4e6}
+.icon-grid button:hover{color:#fff}
+.icon-grid button.on{border-color:#a45aff;background:rgba(155,77,255,.2);color:#fff}
+.with-icon{display:flex;align-items:center;gap:9px}
+.profile-badge{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:rgba(155,77,255,.2);color:#d3a9ff}
 
 /* Comprovante */
 .capture-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -215,7 +218,7 @@ select{font:inherit}
   .profile-switch .profile>div:nth-child(2){display:none}
   .modal{padding:18px}
   .donut-wrap{grid-template-columns:120px 1fr}.donut-chart{height:120px}
-  .emoji-grid{grid-template-columns:repeat(6,1fr)}
+  .icon-grid{grid-template-columns:repeat(5,1fr)}
 }
 
 @media print{

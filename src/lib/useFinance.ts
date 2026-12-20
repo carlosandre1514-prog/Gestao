@@ -32,7 +32,7 @@ export function useFinance() {
       const d = await db()
       let list = await d.getAll('profiles')
       if (!list.length) {
-        const first: FinanceProfile = { id: newId(), name: 'Pessoal', emoji: '🏠', opening_balance: 0, monthly_goal: 0, created_at: nowIso() }
+        const first: FinanceProfile = { id: newId(), name: 'Pessoal', emoji: 'casa', opening_balance: 0, monthly_goal: 0, created_at: nowIso() }
         await d.put('profiles', first)
         list = [first]
       }

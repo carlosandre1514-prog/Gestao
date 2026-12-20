@@ -4,7 +4,7 @@ import type { FinanceProfile, Goal, Transaction } from '../types'
 import { byCategory, fmtDate, money, parseAmount, totals } from '../lib/finance'
 import { METHOD_LABEL } from '../lib/categories'
 import { exportBackup, importBackup, lastBackupAt, markBackupDone, receiptUrl, storageInfo } from '../lib/db'
-import { EMOJIS } from './ProfileModal'
+import ProfileIcon, { IconPicker } from './ProfileIcon'
 
 /* ───────────── Comprovantes ───────────── */
 export function ReceiptsView({ items, onEdit, onReceipt }: { items: Transaction[]; onEdit: (t: Transaction) => void; onReceipt: () => void }) {
@@ -89,7 +89,7 @@ export function ReportView({ items, profile, periodLabel }: { items: Transaction
   return <section className="panel glass report">
     <div className="panel-heading spaced no-print"><div><div><h2>Relatório do período</h2><p>Gere um PDF para guardar ou enviar ao contador</p></div></div><button className="button primary" onClick={() => window.print()}><Printer size={16}/> Gerar PDF</button></div>
     <div className="print-area">
-      <header className="report-head"><h1>{profile?.emoji} {profile?.name ?? 'Finora'} — {periodLabel}</h1><p>Relatório gerado em {new Date().toLocaleString('pt-BR')}</p></header>
+      <header className="report-head"><h1>{profile?.name ?? 'Finora'} — {periodLabel}</h1><p>Relatório gerado em {new Date().toLocaleString('pt-BR')}</p></header>
       <div className="report-kpis"><div><span>Receitas</span><b>{money(t.income)}</b></div><div><span>Despesas</span><b>{money(t.expense)}</b></div><div><span>Lucro</span><b className={t.balance < 0 ? 'negative' : 'positive'}>{money(t.balance)}</b></div><div><span>Lançamentos</span><b>{items.length}</b></div></div>
       <div className="report-cols">
         <table className="data-table"><thead><tr><th>Despesas por categoria</th><th className="num">Valor</th><th className="num">%</th></tr></thead><tbody>{exp.map(c => <tr key={c.name}><td>{c.name}</td><td className="num">{money(c.value)}</td><td className="num">{c.pct.toFixed(1)}%</td></tr>)}{!exp.length && <tr><td colSpan={3} className="muted">—</td></tr>}</tbody></table>
@@ -105,23 +105,23 @@ export function ReportView({ items, profile, periodLabel }: { items: Transaction
 /* ───────────── Configurações ───────────── */
 export function SettingsView({ profile, onUpdate, onDelete, canDelete }: { profile: FinanceProfile | null; onUpdate: (patch: Partial<FinanceProfile>) => Promise<void>; onDelete: () => Promise<void>; canDelete: boolean }) {
   const [name, setName] = useState(profile?.name ?? '')
-  const [emoji, setEmoji] = useState(profile?.emoji ?? '💼')
+  const [emoji, setEmoji] = useState(profile?.emoji ?? 'carteira')
   const [opening, setOpening] = useState(String(profile?.opening_balance ?? 0).replace('.', ','))
   const [goal, setGoal] = useState(String(profile?.monthly_goal ?? 0).replace('.', ','))
   const [msg, setMsg] = useState('')
-  useEffect(() => { setName(profile?.name ?? ''); setEmoji(profile?.emoji ?? '💼'); setOpening(String(profile?.opening_balance ?? 0).replace('.', ',')); setGoal(String(profile?.monthly_goal ?? 0).replace('.', ',')) }, [profile?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setName(profile?.name ?? ''); setEmoji(profile?.emoji ?? 'carteira'); setOpening(String(profile?.opening_balance ?? 0).replace('.', ',')); setGoal(String(profile?.monthly_goal ?? 0).replace('.', ',')) }, [profile?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!profile) return null
   async function save(e: FormEvent) {
     e.preventDefault()
     const o = parseAmount(opening || '0'), g = parseAmount(goal || '0')
     if (!name.trim() || !Number.isFinite(o) || !Number.isFinite(g) || g < 0) { setMsg('Confira os valores.'); return }
-    try { await onUpdate({ name: name.trim(), emoji, opening_balance: o, monthly_goal: g }); setMsg('Salvo ✓') } catch (err) { setMsg((err as Error).message) }
+    try { await onUpdate({ name: name.trim(), emoji, opening_balance: o, monthly_goal: g }); setMsg('Salvo.') } catch (err) { setMsg((err as Error).message) }
   }
   return <section className="settings-grid">
     <form className="panel glass settings-form" onSubmit={save}>
-      <h2>Perfil “{profile.name}”</h2>
+      <h2 className="with-icon"><span className="profile-badge"><ProfileIcon name={profile.emoji} size={16}/></span>Perfil “{profile.name}”</h2>
       <label>Nome<input value={name} onChange={e => setName(e.target.value)}/></label>
-      <div><span className="field-label">Emoji</span><div className="emoji-grid">{EMOJIS.map(em => <button type="button" key={em} className={emoji === em ? 'on' : ''} onClick={() => setEmoji(em)}>{em}</button>)}</div></div>
+      <div><span className="field-label">Ícone</span><IconPicker value={emoji} onChange={setEmoji}/></div>
       <label>Saldo inicial em conta (R$)<input inputMode="decimal" value={opening} onChange={e => setOpening(e.target.value)}/><small className="muted">Quanto havia na conta antes do primeiro lançamento. Usado em “Saldo em conta agora”.</small></label>
       <label>Meta de receita do mês (R$)<input inputMode="decimal" value={goal} onChange={e => setGoal(e.target.value)}/></label>
       <div className="inline-actions">{msg && <span className="muted">{msg}</span>}{canDelete && <button type="button" className="button ghost danger" onClick={() => { if (confirm(`Excluir o perfil "${profile.name}" e TODOS os lançamentos dele?`)) void onDelete() }}><Trash2 size={14}/> Excluir perfil</button>}<button className="button primary">Salvar</button></div>
@@ -153,7 +153,7 @@ function DataPanel() {
 
   async function backup() {
     setBusy(true); setMsg('')
-    try { await shareOrDownload(await exportBackup()); markBackupDone(); setLast(lastBackupAt()); setMsg('Backup gerado ✓') }
+    try { await shareOrDownload(await exportBackup()); markBackupDone(); setLast(lastBackupAt()); setMsg('Backup gerado.') }
     catch (e) { if ((e as Error).name !== 'AbortError') setMsg((e as Error).message) }
     setBusy(false)
   }

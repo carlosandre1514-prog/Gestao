@@ -11,6 +11,7 @@ import TransactionModal from './components/TransactionModal'
 import ReceiptModal from './components/ReceiptModal'
 import ImportModal from './components/ImportModal'
 import ProfileModal from './components/ProfileModal'
+import ProfileIcon from './components/ProfileIcon'
 import Dashboard from './components/Dashboard'
 import TransactionsView from './components/TransactionsView'
 import { GoalsView, ReceiptsView, ReportView, SettingsView, shareOrDownload } from './components/OtherViews'
@@ -95,10 +96,10 @@ export default function App() {
           {installPrompt && <button className="button secondary install-btn" onClick={() => { void installPrompt.prompt(); setInstallPrompt(null) }}><Smartphone size={15}/> Instalar app</button>}
           <div className="profile-switch" ref={menuRef}>
             <button className="profile" onClick={() => setProfileMenu(v => !v)} aria-haspopup="menu" aria-expanded={profileMenu}>
-              <div className="avatar">{fin.profile?.emoji ?? 'F'}</div><div><strong>{fin.profile?.name ?? 'Minha conta'}</strong><span><i/> Perfil financeiro</span></div><ChevronDown size={15}/>
+              <div className="avatar"><ProfileIcon name={fin.profile?.emoji} size={18}/></div><div><strong>{fin.profile?.name ?? 'Minha conta'}</strong><span><i/> Perfil financeiro</span></div><ChevronDown size={15}/>
             </button>
             {profileMenu && <div className="menu glass" role="menu">
-              {fin.profiles.map(p => <button key={p.id} role="menuitem" onClick={() => { void fin.switchProfile(p.id); setProfileMenu(false) }}><span>{p.emoji}</span>{p.name}{p.id === fin.profile?.id && <Check size={14}/>}</button>)}
+              {fin.profiles.map(p => <button key={p.id} role="menuitem" onClick={() => { void fin.switchProfile(p.id); setProfileMenu(false) }}><ProfileIcon name={p.emoji} size={15}/>{p.name}{p.id === fin.profile?.id && <Check size={14}/>}</button>)}
               <hr/>
               <button role="menuitem" onClick={() => { setModal({ type: 'profile' }); setProfileMenu(false) }}><Plus size={14}/> Novo perfil financeiro</button>
               <button role="menuitem" onClick={() => { go('Configurações'); setProfileMenu(false) }}><Settings size={14}/> Gerenciar perfil</button>
@@ -108,7 +109,7 @@ export default function App() {
       </header>
 
       <section className="welcome-row">
-        <div><span className="eyebrow">{fin.profile ? `${fin.profile.emoji} ${fin.profile.name.toUpperCase()}` : 'VISÃO GERAL'}</span><h1>{TITLES[active]}</h1><p>{active === 'Configurações' || active === 'Metas' ? 'Ajuste seu perfil financeiro.' : `Período: ${periodLabel}`}</p></div>
+        <div><span className="eyebrow">{fin.profile ? fin.profile.name.toUpperCase() : 'VISÃO GERAL'}</span><h1>{TITLES[active]}</h1><p>{active === 'Configurações' || active === 'Metas' ? 'Ajuste seu perfil financeiro.' : `Período: ${periodLabel}`}</p></div>
         <div className="toolbar">
           {active !== 'Configurações' && active !== 'Metas' && <>
             <div className="seg" role="group" aria-label="Visão"><button className={mode === 'month' ? 'on' : ''} onClick={() => setMode('month')}>Mensal</button><button className={mode === 'year' ? 'on' : ''} onClick={() => setMode('year')}>Anual</button></div>
