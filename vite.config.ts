@@ -32,7 +32,7 @@ function offlineApp(): Plugin {
     // No build, copia o OCR e gera o service worker com a lista de tudo o que precisa ficar salvo offline.
     generateBundle(_, bundle) {
       for (const [path, src] of OCR_FILES) this.emitFile({ type: 'asset', fileName: path, source: readFileSync(src) })
-      const all = ['', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', ...Object.keys(bundle), ...OCR_FILES.map(f => f[0])]
+      const all = ['', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'icon-maskable-512.png', 'favicon-32.png', 'favicon-64.png', ...Object.keys(bundle), ...OCR_FILES.map(f => f[0])]
       const files = [...new Set(all.filter(f => !f.endsWith('.map')))]
       const version = createHash('sha256').update(files.join('|')).digest('hex').slice(0, 12)
       const sw = readFileSync('src/sw-template.js', 'utf8').replace('__VERSION__', version).replace('__FILES__', JSON.stringify(files))

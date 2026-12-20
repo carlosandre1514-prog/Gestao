@@ -17,6 +17,8 @@ import Dashboard from './components/Dashboard'
 import TransactionsView from './components/TransactionsView'
 import { BackupView, CategoriesView, GoalsView, ReceiptsView, ReportView, SettingsView } from './components/OtherViews'
 
+const LOGO = `${import.meta.env.BASE_URL}favicon-64.png`
+
 type InstallPrompt = Event & { prompt: () => Promise<void> }
 
 const nav = [
@@ -104,7 +106,7 @@ export default function App() {
 
   return <CategoriesProvider custom={fin.categories} save={fin.saveCategory}><div className={`app-shell ${isMobile ? 'is-mobile' : ''}`}>
     {!isMobile && <aside className={`sidebar ${mobileNav ? 'open' : ''}`}>
-      <div className="brand"><div className="brand-mark"><ChartNoAxesCombined size={27}/></div><div><strong>FINORA</strong><span>Gestão Financeira</span></div><button className="mobile-close icon-button" onClick={() => setMobileNav(false)} aria-label="Fechar menu"><X/></button></div>
+      <div className="brand"><img className="brand-logo" src={LOGO} alt="" width={40} height={40}/><div><strong>FINORA</strong><span>Gestão Financeira</span></div><button className="mobile-close icon-button" onClick={() => setMobileNav(false)} aria-label="Fechar menu"><X/></button></div>
       <nav>{nav.map(([label, Icon]) => <button key={label} className={`nav-item ${active === label ? 'selected' : ''}`} onClick={() => go(label)}><Icon size={18}/><span>{label}</span></button>)}</nav>
       <div className="upgrade-card"><Camera size={25}/><strong>Comprou algo?</strong><p>Tire uma foto do comprovante e o Finora lança o gasto para você.</p><button className="button primary" onClick={() => { openReceipt(); setMobileNav(false) }}>Enviar comprovante</button></div>
       <div className="sidebar-foot">Finora • seus dados pertencem a você</div>
@@ -113,7 +115,7 @@ export default function App() {
 
     <main className="main">
       <header className="topbar">
-        {isMobile ? <div className="m-brand"><div className="brand-mark"><ChartNoAxesCombined size={18}/></div><div><strong>{MOBILE_TITLES[active]}</strong><span>{showPeriod ? periodLabel : fin.profile?.name ?? 'Finora'}</span></div></div>
+        {isMobile ? <div className="m-brand"><img className="brand-logo sm" src={LOGO} alt="" width={34} height={34}/><div><strong>{MOBILE_TITLES[active]}</strong><span>{showPeriod ? periodLabel : fin.profile?.name ?? 'Finora'}</span></div></div>
           : <button className="mobile-menu icon-button" onClick={() => setMobileNav(true)} aria-label="Abrir menu"><Menu/></button>}
         <div className={`search-box ${isMobile && !searchOpen ? 'collapsed' : ''}`}><Search size={18}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por descrição, local ou categoria..." /></div>
         <div className="top-actions">
