@@ -1,43 +1,45 @@
-# Finora — primeira versão do frontend
+# Finora — gestão financeira pessoal
 
-Frontend React + TypeScript + Vite com identidade visual dark glassmorphism roxa e integração preparada para Supabase.
+Dashboard financeiro em React + TypeScript + Vite, com Supabase (banco, login anônimo e armazenamento das fotos).
 
-## Requisitos
-- Node.js 20+
-- Projeto Supabase
+## O que ele faz
+- **Foto do comprovante → lançamento automático.** Tire a foto do cupom, nota fiscal, comprovante da maquininha ou do Pix. O sistema lê **onde foi gasto, valor, data, hora, forma de pagamento e categoria**; você confere e salva. A foto fica guardada junto do lançamento (aba **Comprovantes**).
+- **Importação de extrato e fatura** (CSV ou OFX de qualquer banco: Nubank, Inter, Itaú, Bradesco, Santander, BB, Caixa…), com tela de revisão: marcar/desmarcar linhas, editar data, descrição, tipo e categoria, e aplicar tipo/categoria em massa.
+- **Dashboard**: saldo em conta agora, receitas, despesas (com valor a pagar), lucro e meta do mês; gráficos de receitas × despesas (12 meses), comparativo mensal, despesas e entradas por categoria, e “onde você mais gasta”.
+- **Visão mensal ou anual**, com navegação entre meses.
+- **Movimentações** em abas — Entradas, Despesas no débito/Pix, Despesas no crédito — separadas em **fixas** e **variáveis**, com marcação de pago/recebido.
+- **Perfis financeiros** (ex.: Pessoal, Empresa, Conta conjunta), cada um com emoji, saldo inicial, meta e lançamentos próprios.
+- **Metas** com progresso e depósitos.
+- **Relatório / PDF do mês** (botão “Gerar PDF” usa a impressão do navegador → “Salvar como PDF”).
+- Botão flutuante de câmera no celular para lançar um gasto em segundos.
 
 ## Instalação
 ```bash
 npm install
-cp .env.example .env
-```
-Preencha `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` com os dados do seu projeto Supabase.
-
-```bash
+cp .env.example .env   # preencha VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY
 npm run dev
 ```
 
-## Banco de dados
-No Supabase, abra **SQL Editor** e execute `supabase/schema.sql`.
+## Banco de dados (Supabase)
+1. **SQL Editor** → execute `supabase/schema.sql` (pode rodar de novo; ele atualiza a versão anterior sem apagar dados).
+   Cria perfis, lançamentos, metas, o bucket privado `receipts` e as regras de segurança (RLS) — cada usuário só vê os próprios dados.
+2. **Authentication → Sign In / Providers** → ative **Allow anonymous sign-ins** (o app não tem tela de login; cada navegador recebe uma conta anônima).
 
-O esquema ativa Row Level Security (RLS) e restringe cada usuário aos próprios registros.
+## Leitura dos comprovantes por IA (recomendado)
+A foto é analisada pela Edge Function `supabase/functions/analyze-receipt`, que usa o Claude (Anthropic) com visão.
 
-## Comportamento sem configuração
-Sem as variáveis Supabase, o frontend mostra um aviso de configuração e não inventa saldos, receitas ou despesas. Com Supabase configurado, o dashboard consulta os dados do usuário autenticado.
+```bash
+npm i -g supabase            # ou use npx supabase
+supabase login
+supabase link --project-ref SEU-PROJETO
+supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
+supabase functions deploy analyze-receipt
+```
+A chave da Anthropic fica **só no servidor** (segredo da função), nunca no navegador. Crie a chave em console.anthropic.com.
 
-## O que já está nesta base
-- Layout responsivo com menu lateral.
-- Dashboard de receitas, despesas e saldo calculados a partir dos lançamentos.
-- Gráfico mensal com dados reais.
-- Lista das movimentações recentes.
-- Cadastro de receita ou despesa.
-- Filtros por mês.
-- Estados vazios sem dados fictícios.
+**Sem a função publicada**, o app continua funcionando: ele lê o texto da foto no próprio navegador (OCR com Tesseract) e tenta achar total, data, hora e estabelecimento. É gratuito, porém menos preciso — confira os campos antes de salvar.
 
-## Próximas etapas
-1. Configurar URL e chave do Supabase.
-2. (feito) Login/cadastro/recuperação de senha. No Supabase, defina Authentication → URL Configuration → Site URL com o endereço do app.
-3. Criar gestão de contas, cartões, categorias, orçamentos e metas.
-4. Adicionar testes, auditoria e exportação de relatórios.
+## Publicação (GitHub Pages)
+O workflow `.github/workflows/deploy.yml` publica a cada push na `main`, usando os segredos `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` do repositório.
 
-**Importante:** a chave `anon` é própria para uso no frontend quando RLS está corretamente configurado. Nunca coloque a `service_role` no navegador.
+**Importante:** a chave `anon` é própria para uso no frontend quando o RLS está configurado. Nunca coloque a `service_role` no navegador.

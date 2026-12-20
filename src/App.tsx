@@ -1,32 +1,45 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  LayoutDashboard, ArrowLeftRight, Wallet, CreditCard, Tags, PiggyBank, Target, ChartNoAxesCombined,
-  Settings, Bell, Search, Plus, ArrowDownLeft, ArrowUpRight, Crown, Menu, X, CircleAlert, RefreshCw
+  LayoutDashboard, ArrowLeftRight, Camera, Target, ChartNoAxesCombined, Settings, Search, Plus, Menu, X,
+  CircleAlert, RefreshCw, FileUp, ChevronLeft, ChevronRight, ChevronDown, Check,
 } from 'lucide-react'
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
-import { currentMonthLocal, expensesByCategory, money, monthlySeries, totals } from './lib/finance'
-import type { Transaction } from './types'
+import { currentMonthLocal, inMonth, inYear, monthLabel, shiftMonth } from './lib/finance'
+import { useFinance } from './lib/useFinance'
+import type { Transaction, TransactionInput } from './types'
 import TransactionModal from './components/TransactionModal'
+import ReceiptModal from './components/ReceiptModal'
+import ImportModal from './components/ImportModal'
+import ProfileModal from './components/ProfileModal'
+import Dashboard from './components/Dashboard'
+import TransactionsView from './components/TransactionsView'
+import { GoalsView, ReceiptsView, ReportView, SettingsView } from './components/OtherViews'
 
 const nav = [
-  ['Dashboard', LayoutDashboard], ['Movimentações', ArrowLeftRight], ['Contas', Wallet],
-  ['Cartões', CreditCard], ['Categorias', Tags], ['Orçamentos', PiggyBank],
+  ['Dashboard', LayoutDashboard], ['Movimentações', ArrowLeftRight], ['Comprovantes', Camera],
   ['Metas', Target], ['Relatórios', ChartNoAxesCombined], ['Configurações', Settings],
 ] as const
+type Page = (typeof nav)[number][0]
+
+const TITLES: Record<Page, string> = {
+  Dashboard: 'Seu financeiro, em um só lugar.', Movimentações: 'Entradas e despesas', Comprovantes: 'Fotos dos comprovantes',
+  Metas: 'Metas', Relatórios: 'Relatório e PDF', Configurações: 'Configurações do perfil',
+}
+
+type Modal = { type: 'tx'; tx?: Transaction | null; defaults?: Partial<TransactionInput> } | { type: 'receipt' } | { type: 'import' } | { type: 'profile' } | null
 
 export default function App() {
-  const [items, setItems] = useState<Transaction[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [modal, setModal] = useState(false)
-  const [active, setActive] = useState('Dashboard')
-  const [month, setMonth] = useState(currentMonthLocal())
+  const [authReady, setAuthReady] = useState(!supabase)
+  const [authError, setAuthError] = useState('')
+  const [modal, setModal] = useState<Modal>(null)
+  const [active, setActive] = useState<Page>('Dashboard')
+  const [period, setPeriod] = useState(currentMonthLocal())
+  const [mode, setMode] = useState<'month' | 'year'>('month')
   const [search, setSearch] = useState('')
   const [mobileNav, setMobileNav] = useState(false)
   const [showBalance, setShowBalance] = useState(true)
-  const [authReady, setAuthReady] = useState(!supabase)
-  const [authError, setAuthError] = useState('')
+  const [profileMenu, setProfileMenu] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
 
   // Sem tela de login: cada navegador recebe uma conta anônima automática (mantém o RLS ativo).
   useEffect(() => {
@@ -42,90 +55,96 @@ export default function App() {
     })()
   }, [])
 
-  const load = useCallback(async () => {
-    if (!supabase) { setLoading(false); return }
-    setLoading(true); setError('')
-    const { data: auth } = await supabase.auth.getUser()
-    if (!auth.user) { setItems([]); setError(authError || 'Não foi possível iniciar a sessão. Ative "Allow anonymous sign-ins" no Supabase.'); setLoading(false); return }
-    const { data, error: queryError } = await supabase.from('transactions').select('*').order('occurred_on', { ascending: false }).order('created_at', { ascending: false })
-    if (queryError) setError(queryError.message)
-    else setItems((data ?? []) as Transaction[])
-    setLoading(false)
+  useEffect(() => {
+    const close = (e: MouseEvent) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setProfileMenu(false) }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
   }, [])
 
-  useEffect(() => { if (authReady) void load() }, [load, authReady, authError])
+  const fin = useFinance(authReady && isSupabaseConfigured)
+  const year = Number(period.slice(0, 4))
 
   const visibleItems = useMemo(() => {
-    const [year, m] = month.split('-').map(Number)
-    return items.filter(x => {
-      const d = new Date(`${x.occurred_on}T12:00:00`)
-      const inMonth = d.getFullYear() === year && d.getMonth() + 1 === m
-      const matches = `${x.description} ${x.category}`.toLowerCase().includes(search.toLowerCase())
-      return inMonth && matches
-    })
-  }, [items, month, search])
-  const sums = totals(visibleItems)
-  const chart = monthlySeries(items, Number(month.slice(0, 4)))
-  const recent = visibleItems.slice(0, 6)
-  const categories = expensesByCategory(visibleItems)
+    const q = search.trim().toLowerCase()
+    return fin.items.filter(x => (mode === 'month' ? inMonth(x, period) : inYear(x, year)) && (!q || `${x.description} ${x.category} ${x.merchant ?? ''}`.toLowerCase().includes(q)))
+  }, [fin.items, period, mode, year, search])
+  const searchedAll = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return q ? fin.items.filter(x => `${x.description} ${x.category} ${x.merchant ?? ''}`.toLowerCase().includes(q)) : fin.items
+  }, [fin.items, search])
 
-  async function saveTransaction(data: { kind: 'income' | 'expense'; description: string; amount: number; category: string; occurred_on: string }) {
-    if (!supabase) throw new Error('Configure o Supabase antes de cadastrar movimentações.')
-    const { data: auth } = await supabase.auth.getUser()
-    if (!auth.user) throw new Error('É necessário entrar em uma conta para salvar.')
-    const { error: insertError } = await supabase.from('transactions').insert({ ...data, user_id: auth.user.id })
-    if (insertError) throw insertError
-    await load()
-  }
-
-  const monthLabel = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(new Date(`${month}-15T12:00:00`))
+  const periodLabel = mode === 'month' ? monthLabel(period) : `Ano de ${year}`
   const configMissing = !isSupabaseConfigured
+  const error = authError || fin.error
+  const go = (page: string) => { setActive(page as Page); setMobileNav(false) }
+  const openReceipt = () => setModal({ type: 'receipt' })
 
   if (supabase && !authReady) return <div className="auth-screen"><div className="empty-state">Carregando...</div></div>
 
   return <div className="app-shell">
     <aside className={`sidebar ${mobileNav ? 'open' : ''}`}>
-      <div className="brand"><div className="brand-mark"><ChartNoAxesCombined size={27}/></div><div><strong>FINORA</strong><span>Gestão Financeira</span></div><button className="mobile-close icon-button" onClick={() => setMobileNav(false)}><X/></button></div>
-      <nav>{nav.map(([label, Icon]) => <button key={label} className={`nav-item ${active === label ? 'selected' : ''}`} onClick={() => { setActive(label); setMobileNav(false) }}><Icon size={18}/><span>{label}</span></button>)}</nav>
-      <div className="upgrade-card"><Crown size={25}/><strong>Finora Pro</strong><p>Mais controle e recursos para sua organização financeira.</p><button className="button primary" onClick={() => setActive('Planos')}>Conhecer planos</button></div>
-      <div className="sidebar-foot">Finora • versão inicial</div>
+      <div className="brand"><div className="brand-mark"><ChartNoAxesCombined size={27}/></div><div><strong>FINORA</strong><span>Gestão Financeira</span></div><button className="mobile-close icon-button" onClick={() => setMobileNav(false)} aria-label="Fechar menu"><X/></button></div>
+      <nav>{nav.map(([label, Icon]) => <button key={label} className={`nav-item ${active === label ? 'selected' : ''}`} onClick={() => go(label)}><Icon size={18}/><span>{label}</span></button>)}</nav>
+      <div className="upgrade-card"><Camera size={25}/><strong>Comprou algo?</strong><p>Tire uma foto do comprovante e o Finora lança o gasto para você.</p><button className="button primary" onClick={() => { openReceipt(); setMobileNav(false) }}>Enviar comprovante</button></div>
+      <div className="sidebar-foot">Finora • seus dados pertencem a você</div>
     </aside>
     {mobileNav && <div className="nav-scrim" onClick={() => setMobileNav(false)} />}
-    <main className="main">
-      <header className="topbar"><button className="mobile-menu icon-button" onClick={() => setMobileNav(true)}><Menu/></button><div className="search-box"><Search size={18}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por movimentações, categorias..." /></div><div className="top-actions"><button className="icon-button notification" aria-label="Notificações"><Bell size={19}/></button><div className="profile"><div className="avatar">F</div><div><strong>Minha conta</strong><span><i/> Área financeira</span></div></div></div></header>
 
-      <section className="welcome-row"><div><span className="eyebrow">VISÃO GERAL</span><h1>{active === 'Dashboard' ? 'Seu financeiro, em um só lugar.' : active}</h1><p>Acompanhe suas finanças com clareza e controle.</p></div><div className="toolbar"><label className="month-picker"><span>Período</span><input type="month" value={month} onChange={e => setMonth(e.target.value)} /></label><button className="button primary add-button" onClick={() => setModal(true)}><Plus size={17}/> Novo lançamento</button></div></section>
+    <main className="main">
+      <header className="topbar">
+        <button className="mobile-menu icon-button" onClick={() => setMobileNav(true)} aria-label="Abrir menu"><Menu/></button>
+        <div className="search-box"><Search size={18}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por descrição, local ou categoria..." /></div>
+        <div className="top-actions">
+          <div className="profile-switch" ref={menuRef}>
+            <button className="profile" onClick={() => setProfileMenu(v => !v)} aria-haspopup="menu" aria-expanded={profileMenu}>
+              <div className="avatar">{fin.profile?.emoji ?? 'F'}</div><div><strong>{fin.profile?.name ?? 'Minha conta'}</strong><span><i/> Perfil financeiro</span></div><ChevronDown size={15}/>
+            </button>
+            {profileMenu && <div className="menu glass" role="menu">
+              {fin.profiles.map(p => <button key={p.id} role="menuitem" onClick={() => { void fin.switchProfile(p.id); setProfileMenu(false) }}><span>{p.emoji}</span>{p.name}{p.id === fin.profile?.id && <Check size={14}/>}</button>)}
+              <hr/>
+              <button role="menuitem" onClick={() => { setModal({ type: 'profile' }); setProfileMenu(false) }}><Plus size={14}/> Novo perfil financeiro</button>
+              <button role="menuitem" onClick={() => { go('Configurações'); setProfileMenu(false) }}><Settings size={14}/> Gerenciar perfil</button>
+            </div>}
+          </div>
+        </div>
+      </header>
+
+      <section className="welcome-row">
+        <div><span className="eyebrow">{fin.profile ? `${fin.profile.emoji} ${fin.profile.name.toUpperCase()}` : 'VISÃO GERAL'}</span><h1>{TITLES[active]}</h1><p>{active === 'Configurações' || active === 'Metas' ? 'Ajuste seu perfil financeiro.' : `Período: ${periodLabel}`}</p></div>
+        <div className="toolbar">
+          {active !== 'Configurações' && active !== 'Metas' && <>
+            <div className="seg" role="group" aria-label="Visão"><button className={mode === 'month' ? 'on' : ''} onClick={() => setMode('month')}>Mensal</button><button className={mode === 'year' ? 'on' : ''} onClick={() => setMode('year')}>Anual</button></div>
+            <div className="period-nav">
+              <button className="icon-button" onClick={() => setPeriod(p => shiftMonth(p, mode === 'month' ? -1 : -12))} aria-label="Anterior"><ChevronLeft size={16}/></button>
+              {mode === 'month' ? <input type="month" value={period} onChange={e => e.target.value && setPeriod(e.target.value)} aria-label="Mês"/> : <span className="year-label">{year}</span>}
+              <button className="icon-button" onClick={() => setPeriod(p => shiftMonth(p, mode === 'month' ? 1 : 12))} aria-label="Próximo"><ChevronRight size={16}/></button>
+            </div>
+          </>}
+          <button className="button secondary hide-sm" onClick={() => setModal({ type: 'import' })}><FileUp size={16}/> Importar</button>
+          <button className="button secondary" onClick={openReceipt}><Camera size={16}/> Comprovante</button>
+          <button className="button primary add-button" onClick={() => setModal({ type: 'tx' })}><Plus size={17}/> Lançamento</button>
+        </div>
+      </section>
 
       {configMissing && <div className="notice"><CircleAlert size={18}/><div><strong>Conecte seu Supabase para começar.</strong><span>Configure as variáveis do arquivo .env conforme o README. Nenhum dado fictício será exibido.</span></div></div>}
-      {!configMissing && !loading && !error && <div className="notice neutral"><CircleAlert size={18}/><div><strong>Dados da sua conta</strong><span>O dashboard só mostra lançamentos salvos no seu usuário.</span></div></div>}
-      {error && <div className="notice error"><CircleAlert size={18}/><div><strong>Não foi possível carregar os dados.</strong><span>{error}</span></div><button className="icon-button" onClick={() => void load()}><RefreshCw size={17}/></button></div>}
+      {error && <div className="notice error"><CircleAlert size={18}/><div><strong>Algo deu errado.</strong><span>{error}</span></div><button className="icon-button" onClick={() => { fin.setError(''); void fin.reload() }} aria-label="Tentar de novo"><RefreshCw size={17}/></button></div>}
+      {search && <div className="notice neutral"><Search size={16}/><div><span>{visibleItems.length} resultado(s) para “{search}” no período · {searchedAll.length} no total</span></div><button className="text-button" onClick={() => setSearch('')}>Limpar</button></div>}
 
-      {active === 'Dashboard' ? <>
-      <section className="stats-grid">
-        <article className="stat-card balance-card glass"><div className="stat-icon purple"><Wallet/></div><div className="stat-content"><span>Saldo do período</span><strong>{showBalance ? money(sums.balance) : '••••••••'}</strong><small className="muted">Receitas menos despesas</small></div><button className="visibility" onClick={() => setShowBalance(v => !v)}>{showBalance ? 'Ocultar' : 'Mostrar'}</button></article>
-        <article className="stat-card glass"><div className="stat-icon income"><ArrowDownLeft/></div><div className="stat-content"><span>Receitas</span><strong>{money(sums.income)}</strong><small className="positive">Entradas no período</small></div></article>
-        <article className="stat-card glass"><div className="stat-icon expense"><ArrowUpRight/></div><div className="stat-content"><span>Despesas</span><strong>{money(sums.expense)}</strong><small className="negative">Saídas no período</small></div></article>
-      </section>
+      {active === 'Dashboard' && <Dashboard items={searchedAll} profile={fin.profile} period={period} mode={mode} loading={fin.loading} showBalance={showBalance} onToggleBalance={() => setShowBalance(v => !v)} onNew={() => setModal({ type: 'tx' })} onReceipt={openReceipt} onImport={() => setModal({ type: 'import' })} onEdit={tx => setModal({ type: 'tx', tx })} onGo={go}/>}
+      {active === 'Movimentações' && <TransactionsView items={visibleItems} periodLabel={periodLabel} onEdit={tx => setModal({ type: 'tx', tx })} onTogglePaid={tx => void fin.togglePaid(tx)} onNew={() => setModal({ type: 'tx' })}/>}
+      {active === 'Comprovantes' && <ReceiptsView items={visibleItems} onEdit={tx => setModal({ type: 'tx', tx })} onReceipt={openReceipt}/>}
+      {active === 'Metas' && <GoalsView goals={fin.goals} onSave={fin.saveGoal} onDelete={fin.deleteGoal}/>}
+      {active === 'Relatórios' && <ReportView items={visibleItems} profile={fin.profile} periodLabel={periodLabel}/>}
+      {active === 'Configurações' && <SettingsView profile={fin.profile} canDelete={fin.profiles.length > 1} onUpdate={patch => fin.updateProfile(fin.profile!.id, patch)} onDelete={() => fin.deleteProfile(fin.profile!.id)}/>}
 
-      <section className="content-grid">
-        <article className="panel glass chart-panel"><div className="panel-heading"><div><span className="panel-icon"><ChartNoAxesCombined size={19}/></span><div><h2>Fluxo financeiro</h2><p>Receitas e despesas por mês • {monthLabel}</p></div></div><span className="live-tag">Dados reais</span></div>
-          <div className="chart-wrap">{loading ? <div className="empty-state">Carregando movimentações...</div> : visibleItems.length === 0 ? <div className="empty-state"><ChartNoAxesCombined size={30}/><strong>Seu gráfico aparecerá aqui</strong><span>Adicione receitas e despesas para visualizar seu fluxo financeiro.</span><button className="button secondary" onClick={() => setModal(true)}>Adicionar primeiro lançamento</button></div> : <ResponsiveContainer width="100%" height="100%"><AreaChart data={chart} margin={{ top: 12, right: 8, left: -18, bottom: 0 }}><defs><linearGradient id="incomeFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#9B4DFF" stopOpacity={0.35}/><stop offset="100%" stopColor="#9B4DFF" stopOpacity={0}/></linearGradient><linearGradient id="expenseFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#F05A91" stopOpacity={0.2}/><stop offset="100%" stopColor="#F05A91" stopOpacity={0}/></linearGradient></defs><CartesianGrid stroke="#292334" strokeDasharray="3 5" vertical={false}/><XAxis dataKey="month" stroke="#8B849B" tickLine={false} axisLine={false}/><YAxis stroke="#8B849B" tickLine={false} axisLine={false} tickFormatter={v => `R$${v}`}/><Tooltip contentStyle={{ background: '#171321', border: '1px solid #49316D', borderRadius: 12, color: '#fff' }} formatter={(v) => money(Number(v))}/><Area type="monotone" dataKey="income" name="Receitas" stroke="#A855F7" strokeWidth={2.5} fill="url(#incomeFill)"/><Area type="monotone" dataKey="expense" name="Despesas" stroke="#E65B91" strokeWidth={2.5} fill="url(#expenseFill)"/></AreaChart></ResponsiveContainer>}</div>
-        </article>
-        <article className="panel glass category-panel"><div className="panel-heading"><div><span className="panel-icon"><Tags size={19}/></span><div><h2>Despesas por categoria</h2><p>Distribuição do período</p></div></div></div>{categories.length === 0 ? <div className="category-empty"><div className="empty-ring"><span>—</span></div><strong>Sem despesas registradas</strong><span>As categorias serão calculadas automaticamente a partir dos seus lançamentos.</span></div> : <div className="category-list">{categories.slice(0, 6).map(c => <div className="category-row" key={c.name}><div><strong>{c.name}</strong><span>{money(c.value)} · {c.pct.toFixed(0)}%</span></div><div className="bar"><i style={{ width: `${c.pct}%` }}/></div></div>)}</div>}</article>
-      </section>
-
-      <section className="bottom-grid">
-        <article className="panel glass transactions-panel"><div className="panel-heading"><div><span className="panel-icon"><ArrowLeftRight size={19}/></span><div><h2>Últimas movimentações</h2><p>Seus lançamentos mais recentes</p></div></div><button className="text-button" onClick={() => setActive('Movimentações')}>Ver todas →</button></div>
-          {loading ? <div className="empty-state compact">Carregando...</div> : recent.length === 0 ? <div className="empty-state compact"><Wallet size={26}/><strong>Nenhuma movimentação ainda</strong><span>Quando você cadastrar um lançamento, ele aparecerá aqui.</span><button className="button secondary" onClick={() => setModal(true)}>Adicionar movimentação</button></div> : <div className="transaction-list">{recent.map(item => <div className="transaction-row" key={item.id}><div className={`transaction-symbol ${item.kind}`}>{item.kind === 'income' ? <ArrowDownLeft size={17}/> : <ArrowUpRight size={17}/>}</div><div className="transaction-info"><strong>{item.description}</strong><span>{item.category} · {new Date(`${item.occurred_on}T12:00:00`).toLocaleDateString('pt-BR')}</span></div><strong className={item.kind === 'income' ? 'positive' : 'negative'}>{item.kind === 'income' ? '+' : '−'} {money(Number(item.amount))}</strong></div>)}</div>}
-        </article>
-        <article className="panel glass goals-panel"><div className="panel-heading"><div><span className="panel-icon"><Target size={19}/></span><div><h2>Metas financeiras</h2><p>Seus objetivos</p></div></div></div><div className="goal-empty"><Target size={30}/><strong>Defina sua primeira meta</strong><span>Crie objetivos e acompanhe seu progresso conforme sua vida financeira evolui.</span><button className="button secondary" onClick={() => setActive('Metas')}>Criar meta</button></div></article>
-        <article className="panel glass quick-panel"><div className="panel-heading"><div><span className="panel-icon"><Plus size={19}/></span><div><h2>Acesso rápido</h2><p>Atalhos do Finora</p></div></div></div><div className="quick-grid"><button onClick={() => { setModal(true) }}><span><Plus/></span>Receita / despesa</button><button onClick={() => setActive('Relatórios')}><span><ChartNoAxesCombined/></span>Relatórios</button><button onClick={() => setActive('Contas')}><span><Wallet/></span>Contas</button><button onClick={() => setActive('Configurações')}><span><Settings/></span>Ajustes</button></div></article>
-      </section>
-      </> : active === 'Movimentações' ? <section className="panel glass transactions-panel"><div className="panel-heading"><div><span className="panel-icon"><ArrowLeftRight size={19}/></span><div><h2>Movimentações</h2><p>{visibleItems.length} lançamento(s) em {monthLabel}</p></div></div></div>
-        {visibleItems.length === 0 ? <div className="empty-state compact"><Wallet size={26}/><strong>Nenhuma movimentação neste período</strong><button className="button secondary" onClick={() => setModal(true)}>Adicionar movimentação</button></div> : <div className="transaction-list">{visibleItems.map(item => <div className="transaction-row" key={item.id}><div className={`transaction-symbol ${item.kind}`}>{item.kind === 'income' ? <ArrowDownLeft size={17}/> : <ArrowUpRight size={17}/>}</div><div className="transaction-info"><strong>{item.description}</strong><span>{item.category} · {new Date(`${item.occurred_on}T12:00:00`).toLocaleDateString('pt-BR')}</span></div><strong className={item.kind === 'income' ? 'positive' : 'negative'}>{item.kind === 'income' ? '+' : '−'} {money(Number(item.amount))}</strong></div>)}</div>}
-      </section> : <section className="panel glass"><div className="empty-state compact"><Settings size={26}/><strong>{active} — em breve</strong><span>Esta área ainda será implementada.</span><button className="button secondary" onClick={() => setActive('Dashboard')}>Voltar ao dashboard</button></div></section>}
       <footer className="footer"><span>FINORA • Gestão Financeira</span><span>Seus dados pertencem a você.</span></footer>
     </main>
-    {modal && <TransactionModal onClose={() => setModal(false)} onSave={saveTransaction}/>}
+
+    <button className="fab" onClick={openReceipt} aria-label="Fotografar comprovante"><Camera size={24}/></button>
+
+    {modal?.type === 'tx' && <TransactionModal initial={modal.tx} defaults={modal.defaults} onClose={() => setModal(null)} onSave={fin.saveTransaction} onDelete={fin.deleteTransaction}/>}
+    {modal?.type === 'receipt' && <ReceiptModal userId={fin.userId} onClose={() => setModal(null)} onSave={d => fin.saveTransaction(d)}/>}
+    {modal?.type === 'import' && <ImportModal onClose={() => setModal(null)} onImport={fin.insertMany}/>}
+    {modal?.type === 'profile' && <ProfileModal onClose={() => setModal(null)} onCreate={fin.createProfile}/>}
   </div>
 }
