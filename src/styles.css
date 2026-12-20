@@ -242,3 +242,71 @@ select{font:inherit}
 .data-actions{display:flex;gap:8px;flex-wrap:wrap}.data-actions label.button{cursor:pointer}
 .small{font-size:11px!important}
 .install-btn{white-space:nowrap}
+
+/* ───────────── Comprovante digital (papel térmico) ───────────── */
+.paper{--paper:#fbf9f3;--ink:#23201b;--ink2:#6b655a;position:relative;width:100%;max-width:340px;margin:0 auto;color:var(--ink);filter:drop-shadow(0 10px 24px rgba(0,0,0,.45));font-family:'Courier Prime','Courier New',ui-monospace,SFMono-Regular,Menlo,monospace}
+.paper-body{--zz:12px;background:var(--paper);padding:20px 18px 22px;-webkit-mask:conic-gradient(from 135deg at top,#0000,#000 1deg 89deg,#0000 90deg) top/var(--zz) 51% repeat-x,conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/var(--zz) 51% repeat-x;mask:conic-gradient(from 135deg at top,#0000,#000 1deg 89deg,#0000 90deg) top/var(--zz) 51% repeat-x,conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/var(--zz) 51% repeat-x;font-size:11.5px;line-height:1.45;background-image:linear-gradient(rgba(0,0,0,.018) 50%,transparent 50%);background-size:100% 3px}
+.paper-head{display:grid;gap:1px;text-align:center;text-transform:uppercase}
+.paper-merchant{font-size:14px;letter-spacing:.5px;font-weight:700;margin-bottom:2px}
+.paper-head span{font-size:10px;color:var(--ink2)}
+.paper-title{text-align:center;font-weight:700;font-size:10.5px;text-transform:uppercase;margin:2px 0}
+.paper-rule{border-top:1.5px dashed #b9b2a4;margin:8px 0}
+.paper-row{display:flex;justify-content:space-between;gap:10px}
+.paper-row span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+.paper-row.head{font-size:10px;font-weight:700;color:var(--ink2)}
+.paper-row.sub{color:var(--ink2);padding-left:30px;font-size:10.5px}
+.paper-row.small,.paper-center.small{font-size:10px;color:var(--ink2)}
+.paper-row.total{font-size:15px;font-weight:700;margin-top:4px}
+.paper-row .desc{text-transform:uppercase;overflow-wrap:anywhere}
+.paper-items{list-style:none;margin:4px 0 6px;padding:0;display:grid;gap:3px}
+.paper-center{text-align:center}
+.paper-center.key{font-size:10px;letter-spacing:.3px;word-spacing:2px}
+.paper-center.tiny{font-size:9px;color:var(--ink2);margin-top:6px}
+.paper-barcode{height:34px;margin:4px 14px;background:repeating-linear-gradient(90deg,var(--ink) 0 2px,transparent 2px 3px,var(--ink) 3px 4px,transparent 4px 7px,var(--ink) 7px 10px,transparent 10px 11px,var(--ink) 11px 12px,transparent 12px 15px);opacity:.85}
+.paper.compact .paper-body{font-size:10px;padding:14px 12px 16px;--zz:10px}
+.paper-more{font-size:9.5px;color:var(--ink2);padding-left:30px}
+.paper.compact .paper-merchant{font-size:12px}
+.paper.compact .paper-items li:nth-child(n+5){display:none}
+.receipt-modal{width:min(100%,620px)}
+.receipt-preview.tall{max-height:58vh}
+.modal-sub.center{text-align:center;margin:0}
+.scan-frame{position:relative;width:100%;overflow:hidden;border-radius:12px}
+.scan-frame img{display:block;opacity:.75}
+.scan-line{position:absolute;left:0;right:0;height:3px;top:0;background:linear-gradient(90deg,transparent,#b56bff,transparent);box-shadow:0 0 18px 4px rgba(155,77,255,.55);animation:scan 1.8s ease-in-out infinite alternate}
+@keyframes scan{to{top:calc(100% - 3px)}}
+.receipt-review2{display:grid;gap:12px}
+.receipt-review2 .tabs{margin-bottom:0}
+.paper-stage{background:radial-gradient(ellipse at 50% 30%,rgba(155,77,255,.12),transparent 70%);padding:14px 4px;border-radius:12px;max-height:60vh;overflow:auto}
+.inline-warn{display:flex;gap:8px;align-items:flex-start;font-size:11.5px;color:#f5c060;background:rgba(210,142,5,.1);border:1px solid rgba(210,142,5,.3);border-radius:10px;padding:8px 10px}
+.inline-warn svg{flex:none;margin-top:1px}
+.items-editor{display:grid;gap:6px}
+.items-head{display:flex;justify-content:space-between;align-items:center}.items-head .field-label{margin:0}
+.items-head .text-button{display:flex;align-items:center;gap:4px;font-size:11px}
+.item-row,.items-legend{display:grid;grid-template-columns:minmax(0,1fr) 62px 78px 82px 34px;gap:6px;align-items:center}
+.items-legend{font-size:9.5px;color:#8b8098;text-transform:uppercase;letter-spacing:.4px}
+.item-row input{background:rgba(5,4,10,.55);border:1px solid var(--line);border-radius:8px;padding:8px;color:#fff;font-size:12px;width:100%;min-width:0;outline:none}
+.item-row input:focus{border-color:#a45aff}
+.item-num{text-align:right;font-variant-numeric:tabular-nums}
+.item-row .icon-button{padding:7px;color:#ff86a9}
+.raw-text summary{font-size:11px;color:#b27aff;cursor:pointer}
+.raw-text pre{white-space:pre-wrap;font-size:10.5px;color:#b6a7c9;background:rgba(0,0,0,.3);border-radius:8px;padding:10px;max-height:200px;overflow:auto}
+.receipt-summary{display:grid;gap:2px;padding:10px 12px;border-radius:11px;background:rgba(155,77,255,.1);border:1px solid rgba(164,86,255,.3)}
+.receipt-summary div{display:flex;justify-content:space-between;gap:10px;font-size:13px}
+.receipt-summary strong{font:600 16px 'Space Grotesk'}
+.receipt-summary small{font-size:10.5px;color:#a99bb9}
+@media(max-width:760px){
+  .item-row,.items-legend{grid-template-columns:1fr 1fr 1fr 30px;gap:5px}
+  .item-row .item-desc{grid-column:1/-1}
+  .item-row{padding-bottom:8px;border-bottom:1px solid rgba(190,145,255,.1)}
+  .items-legend span:first-child{display:none}
+  .item-row input{padding:7px 5px;font-size:11.5px}
+  .receipt-review2 .modal-actions{flex-wrap:wrap}
+}
+.receipt-shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:18px;margin-top:16px;align-items:start}
+.shelf-item{display:grid;gap:10px;background:none;border:0;padding:12px 8px;border-radius:14px;text-align:left;color:inherit;transition:background .2s}
+.shelf-item:hover{background:rgba(155,77,255,.08)}
+.shelf-item .paper{max-width:260px;transition:transform .2s}
+.shelf-item:hover .paper{transform:translateY(-3px) rotate(-.4deg)}
+.shelf-item .receipt-img{border-radius:10px;overflow:hidden;height:220px}
+.shelf-item .receipt-meta{padding:0 4px}
+@media(max-width:760px){.receipt-shelf{grid-template-columns:1fr 1fr;gap:8px}.shelf-item{padding:6px 2px}.shelf-item .paper.compact .paper-body{font-size:8.5px;padding:8px}.shelf-item .paper.compact .paper-merchant{font-size:10px}}

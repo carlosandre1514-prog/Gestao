@@ -16,6 +16,8 @@ export interface Transaction {
   is_paid: boolean
   merchant: string | null
   receipt_path: string | null
+  /** Dados completos do comprovante (quando o gasto veio de uma foto). */
+  receipt?: DigitalReceipt | null
   source: TransactionSource
   created_at: string
 }
@@ -39,4 +41,35 @@ export interface Goal {
   saved: number
   deadline: string | null
   created_at: string
+}
+
+/** Um item do cupom (ex.: "ARROZ 5KG  1 UN x 24,90  24,90"). */
+export interface ReceiptItem {
+  description: string
+  qty: number
+  unit: string
+  unit_price: number
+  total: number
+}
+
+/** Comprovante digital montado a partir da foto — todos os dados lidos do papel. */
+export interface DigitalReceipt {
+  merchant: string
+  legal_name: string
+  cnpj: string
+  address: string
+  doc_type: string
+  doc_number: string
+  date: string
+  time: string
+  items: ReceiptItem[]
+  subtotal: number
+  discount: number
+  total: number
+  payment_method: PaymentMethod | 'unknown'
+  payment_detail: string
+  amount_paid: number
+  change: number
+  access_key: string
+  raw_text: string
 }

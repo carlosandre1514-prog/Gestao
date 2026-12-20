@@ -5,25 +5,28 @@ import { byCategory, fmtDate, money, parseAmount, totals } from '../lib/finance'
 import { METHOD_LABEL } from '../lib/categories'
 import { exportBackup, importBackup, lastBackupAt, markBackupDone, receiptUrl, storageInfo } from '../lib/db'
 import ProfileIcon, { IconPicker } from './ProfileIcon'
+import DigitalReceiptView from './receipt/DigitalReceiptView'
 
 /* ───────────── Comprovantes ───────────── */
 export function ReceiptsView({ items, onEdit, onReceipt }: { items: Transaction[]; onEdit: (t: Transaction) => void; onReceipt: () => void }) {
-  const withPhoto = items.filter(t => t.receipt_path)
+  const list = items.filter(t => t.receipt || t.receipt_path)
+  const total = list.reduce((s, t) => s + Number(t.amount), 0)
   const [urls, setUrls] = useState<Record<string, string>>({})
   useEffect(() => {
     let alive = true
-    void Promise.all(withPhoto.map(async t => [t.id, await receiptUrl(t.receipt_path!)] as const)).then(pairs => {
+    const photos = list.filter(t => !t.receipt && t.receipt_path)
+    void Promise.all(photos.map(async t => [t.id, await receiptUrl(t.receipt_path!)] as const)).then(pairs => {
       if (alive) setUrls(Object.fromEntries(pairs.filter(([, u]) => u)) as Record<string, string>)
     })
     return () => { alive = false }
-  }, [withPhoto.map(t => t.id).join()]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [list.map(t => t.id).join()]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return <section className="panel glass">
-    <div className="panel-heading spaced"><div><div><h2>Comprovantes</h2><p>{withPhoto.length} foto(s) no período · toque para ver ou editar</p></div></div><button className="button primary" onClick={onReceipt}><Camera size={16}/> Enviar comprovante</button></div>
-    {withPhoto.length === 0 ? <div className="empty-state compact"><Camera size={28}/><strong>Nenhum comprovante neste período</strong><span>Tire foto de cupons, notas e comprovantes de Pix — o valor, o local, a data e a hora são preenchidos automaticamente.</span></div> :
-      <div className="receipt-grid">{withPhoto.map(t => <button key={t.id} className="receipt-card" onClick={() => onEdit(t)}>
-        <div className="receipt-img">{urls[t.id] ? <img src={urls[t.id]} alt={`Comprovante ${t.merchant ?? t.description}`} loading="lazy"/> : <Camera/>}</div>
-        <div className="receipt-meta"><strong>{t.merchant || t.description}</strong><span>{fmtDate(t.occurred_on)}{t.occurred_time ? ` · ${t.occurred_time.slice(0, 5)}` : ''}</span><b className="negative">{money(Number(t.amount))}</b></div>
+    <div className="panel-heading spaced"><div><div><h2>Histórico de comprovantes</h2><p>{list.length} comprovante(s) · {money(total)} no período · toque para abrir</p></div></div><button className="button primary" onClick={onReceipt}><Camera size={16}/> Enviar comprovante</button></div>
+    {list.length === 0 ? <div className="empty-state compact"><Camera size={28}/><strong>Nenhum comprovante neste período</strong><span>Tire foto da nota fiscal ou do comprovante: o app lê cada informação e monta um comprovante digital que fica guardado aqui.</span></div> :
+      <div className="receipt-shelf">{list.map(t => <button key={t.id} className="shelf-item" onClick={() => onEdit(t)} aria-label={`Abrir comprovante de ${t.merchant ?? t.description}`}>
+        {t.receipt ? <DigitalReceiptView r={t.receipt} compact/> : <div className="receipt-img">{urls[t.id] ? <img src={urls[t.id]} alt="" loading="lazy"/> : <Camera/>}</div>}
+        <div className="receipt-meta"><strong>{t.merchant || t.description}</strong><span>{fmtDate(t.occurred_on)}{t.occurred_time ? ` · ${t.occurred_time.slice(0, 5)}` : ''} · {t.category}</span><b className="negative">{money(Number(t.amount))}</b></div>
       </button>)}</div>}
   </section>
 }

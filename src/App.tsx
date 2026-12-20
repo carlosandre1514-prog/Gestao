@@ -25,11 +25,11 @@ const nav = [
 type Page = (typeof nav)[number][0]
 
 const TITLES: Record<Page, string> = {
-  Dashboard: 'Seu financeiro, em um só lugar.', Movimentações: 'Entradas e despesas', Comprovantes: 'Fotos dos comprovantes',
+  Dashboard: 'Seu financeiro, em um só lugar.', Movimentações: 'Entradas e despesas', Comprovantes: 'Seus comprovantes',
   Metas: 'Metas', Relatórios: 'Relatório e PDF', Configurações: 'Configurações do perfil',
 }
 
-type Modal = { type: 'tx'; tx?: Transaction | null; defaults?: Partial<TransactionInput> } | { type: 'receipt' } | { type: 'import' } | { type: 'profile' } | null
+type Modal = { type: 'tx'; tx?: Transaction | null; defaults?: Partial<TransactionInput> } | { type: 'receipt'; tx?: Transaction | null } | { type: 'import' } | { type: 'profile' } | null
 
 export default function App() {
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null)
@@ -78,6 +78,8 @@ export default function App() {
   }
   const go = (page: string) => { setActive(page as Page); setMobileNav(false) }
   const openReceipt = () => setModal({ type: 'receipt' })
+  // Gasto com comprovante abre o comprovante digital; os demais abrem o formulário comum.
+  const openTx = (tx: Transaction) => setModal(tx.receipt || tx.receipt_path ? { type: 'receipt', tx } : { type: 'tx', tx })
 
   return <div className="app-shell">
     <aside className={`sidebar ${mobileNav ? 'open' : ''}`}>
@@ -129,9 +131,9 @@ export default function App() {
       {error && <div className="notice error"><CircleAlert size={18}/><div><strong>Algo deu errado.</strong><span>{error}</span></div><button className="icon-button" onClick={() => { fin.setError(''); void fin.reload() }} aria-label="Tentar de novo"><RefreshCw size={17}/></button></div>}
       {search && <div className="notice neutral"><Search size={16}/><div><span>{visibleItems.length} resultado(s) para “{search}” no período · {searchedAll.length} no total</span></div><button className="text-button" onClick={() => setSearch('')}>Limpar</button></div>}
 
-      {active === 'Dashboard' && <Dashboard items={searchedAll} profile={fin.profile} period={period} mode={mode} loading={fin.loading} showBalance={showBalance} onToggleBalance={() => setShowBalance(v => !v)} onNew={() => setModal({ type: 'tx' })} onReceipt={openReceipt} onImport={() => setModal({ type: 'import' })} onEdit={tx => setModal({ type: 'tx', tx })} onGo={go}/>}
-      {active === 'Movimentações' && <TransactionsView items={visibleItems} periodLabel={periodLabel} onEdit={tx => setModal({ type: 'tx', tx })} onTogglePaid={tx => void fin.togglePaid(tx)} onNew={() => setModal({ type: 'tx' })}/>}
-      {active === 'Comprovantes' && <ReceiptsView items={visibleItems} onEdit={tx => setModal({ type: 'tx', tx })} onReceipt={openReceipt}/>}
+      {active === 'Dashboard' && <Dashboard items={searchedAll} profile={fin.profile} period={period} mode={mode} loading={fin.loading} showBalance={showBalance} onToggleBalance={() => setShowBalance(v => !v)} onNew={() => setModal({ type: 'tx' })} onReceipt={openReceipt} onImport={() => setModal({ type: 'import' })} onEdit={openTx} onGo={go}/>}
+      {active === 'Movimentações' && <TransactionsView items={visibleItems} periodLabel={periodLabel} onEdit={openTx} onTogglePaid={tx => void fin.togglePaid(tx)} onNew={() => setModal({ type: 'tx' })}/>}
+      {active === 'Comprovantes' && <ReceiptsView items={visibleItems} onEdit={openTx} onReceipt={openReceipt}/>}
       {active === 'Metas' && <GoalsView goals={fin.goals} onSave={fin.saveGoal} onDelete={fin.deleteGoal}/>}
       {active === 'Relatórios' && <ReportView items={visibleItems} profile={fin.profile} periodLabel={periodLabel}/>}
       {active === 'Configurações' && <SettingsView profile={fin.profile} canDelete={fin.profiles.length > 1} onUpdate={patch => fin.updateProfile(fin.profile!.id, patch)} onDelete={() => fin.deleteProfile(fin.profile!.id)}/>}
@@ -142,7 +144,7 @@ export default function App() {
     <button className="fab" onClick={openReceipt} aria-label="Fotografar comprovante"><Camera size={24}/></button>
 
     {modal?.type === 'tx' && <TransactionModal initial={modal.tx} defaults={modal.defaults} onClose={() => setModal(null)} onSave={fin.saveTransaction} onDelete={fin.deleteTransaction}/>}
-    {modal?.type === 'receipt' && <ReceiptModal onClose={() => setModal(null)} onSave={d => fin.saveTransaction(d)}/>}
+    {modal?.type === 'receipt' && <ReceiptModal existing={modal.tx} onClose={() => setModal(null)} onSave={fin.saveTransaction} onDelete={fin.deleteTransaction}/>}
     {modal?.type === 'import' && <ImportModal onClose={() => setModal(null)} onImport={fin.insertMany}/>}
     {modal?.type === 'profile' && <ProfileModal onClose={() => setModal(null)} onCreate={fin.createProfile}/>}
   </div>

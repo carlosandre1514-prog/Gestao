@@ -41,7 +41,7 @@ export default function TransactionModal({ initial, defaults, onClose, onSave, o
       await onSave({
         kind, description: description.trim(), amount: Math.abs(value), category, occurred_on: date,
         occurred_time: time || null, method: kind === 'income' ? 'pix' : method, is_fixed: isFixed, is_paid: isPaid,
-        merchant: merchant.trim() || null, receipt_path: base.receipt_path ?? null, source: base.source ?? 'manual',
+        merchant: merchant.trim() || null, receipt_path: base.receipt_path ?? null, receipt: base.receipt ?? null, source: base.source ?? 'manual',
       }, initial?.id)
       onClose()
     } catch (err) { setError((err as { message?: string })?.message ?? 'Não foi possível salvar.') }

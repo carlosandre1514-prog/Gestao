@@ -3,7 +3,7 @@
 App de controle de gastos que roda no navegador do celular e se instala na tela inicial. **Todos os dados ficam salvos só no aparelho** (banco interno IndexedDB) — lançamentos, metas e fotos dos comprovantes. Não há conta, servidor nem nuvem, e o app funciona sem internet.
 
 ## O que ele faz
-- **Foto do comprovante → lançamento.** Tire a foto do cupom, nota, comprovante da maquininha ou do Pix: o app lê **onde foi gasto, valor, data, hora e forma de pagamento** e sugere a categoria. A leitura (OCR) acontece no próprio celular; a foto fica guardada junto com o gasto.
+- **Foto do comprovante → comprovante digital.** Tire a foto da nota fiscal, cupom, comprovante da maquininha ou do Pix, confira a foto e toque em *Analisar*. O app lê tudo — estabelecimento, razão social, CNPJ, endereço, cada item (quantidade, preço unitário e total), subtotal, desconto, total, forma de pagamento, troco, data, hora, número e chave de acesso — e monta um **comprovante digital** com visual de papel, que fica no histórico junto com o gasto e a foto original. Tudo pode ser corrigido antes de salvar. A leitura (OCR) acontece no próprio celular.
 - **Importação de extrato e fatura** (CSV ou OFX de qualquer banco), com tela de revisão e edição em massa.
 - **Dashboard**: saldo em conta, receitas, despesas (com valor a pagar), lucro, meta do mês e gráficos.
 - **Movimentações** em abas (Entradas, Débito/Pix, Crédito), com **fixas** e **variáveis** e marcação de pago.

@@ -8,6 +8,8 @@ import '@fontsource/dm-sans/700.css'
 import '@fontsource/space-grotesk/500.css'
 import '@fontsource/space-grotesk/600.css'
 import '@fontsource/space-grotesk/700.css'
+import '@fontsource/courier-prime/400.css'
+import '@fontsource/courier-prime/700.css'
 import './styles.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
