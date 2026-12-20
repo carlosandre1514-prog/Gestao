@@ -5,6 +5,7 @@ import type { FinanceProfile, Transaction } from '../types'
 import { byCategory, fmtDate, inMonth, inYear, last12Months, money, monthsOfYear, shortMoney, todayLocal, totals } from '../lib/finance'
 import { buildColorMap, SERIES, withColors } from '../lib/categories'
 import Donut from './Donut'
+import { useCategories } from '../lib/categoriesContext'
 import TxRow from './TxRow'
 
 type Props = {
@@ -42,8 +43,9 @@ export default function Dashboard(p: Props) {
   const goalPct = goal > 0 ? Math.max(0, (sums.income / goal) * 100) : 0
 
   const series = p.mode === 'month' ? last12Months(p.items, p.period) : monthsOfYear(p.items, year)
-  const expColors = useMemo(() => buildColorMap(byCategory(p.items, 'expense').map(c => c.name)), [p.items])
-  const incColors = useMemo(() => buildColorMap(byCategory(p.items, 'income').map(c => c.name)), [p.items])
+  const { custom } = useCategories()
+  const expColors = useMemo(() => buildColorMap(byCategory(p.items, 'expense').map(c => c.name), custom.filter(c => c.kind === 'expense')), [p.items, custom])
+  const incColors = useMemo(() => buildColorMap(byCategory(p.items, 'income').map(c => c.name), custom.filter(c => c.kind === 'income')), [p.items, custom])
   const expenses = withColors(byCategory(visible, 'expense'), expColors)
   const incomes = withColors(byCategory(visible, 'income'), incColors)
 

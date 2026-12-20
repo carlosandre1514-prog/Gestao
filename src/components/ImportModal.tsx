@@ -2,17 +2,19 @@ import { useMemo, useState } from 'react'
 import { FileUp, X } from 'lucide-react'
 import type { PaymentMethod, TransactionInput, TransactionKind } from '../types'
 import { readStatementFile, type DocType, type ImportRow } from '../lib/importers'
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, METHOD_LABEL } from '../lib/categories'
+import { METHOD_LABEL } from '../lib/categories'
+import { useCategories } from '../lib/categoriesContext'
 import { fmtDate, money } from '../lib/finance'
 
 type Props = { onClose: () => void; onImport: (rows: TransactionInput[]) => Promise<void> }
-const ALL_CATS = [...new Set([...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES])]
 type RowType = 'income' | 'debit' | 'credit' | 'pix'
 const rowType = (r: ImportRow): RowType => (r.kind === 'income' ? 'income' : r.method === 'credit' ? 'credit' : r.method === 'pix' ? 'pix' : 'debit')
 const fromType = (t: RowType): { kind: TransactionKind; method: PaymentMethod } => (t === 'income' ? { kind: 'income', method: 'pix' } : { kind: 'expense', method: t })
 const TYPE_LABEL: Record<RowType, string> = { income: 'Entrada', debit: 'Despesa débito', credit: 'Despesa crédito', pix: 'Despesa Pix' }
 
 export default function ImportModal({ onClose, onImport }: Props) {
+  const { list } = useCategories()
+  const ALL_CATS = [...new Set([...list('expense'), ...list('income')])]
   const [doc, setDoc] = useState<DocType>('bank')
   const [defaultCat, setDefaultCat] = useState('Automática')
   const [file, setFile] = useState<File | null>(null)

@@ -20,9 +20,21 @@ export interface Transaction {
   receipt?: DigitalReceipt | null
   source: TransactionSource
   created_at: string
+  /** Última alteração — usado para mesclar backups sem duplicar nem perder edições. */
+  updated_at?: string
 }
 
-export type TransactionInput = Omit<Transaction, 'id' | 'profile_id' | 'created_at'>
+export type TransactionInput = Omit<Transaction, 'id' | 'profile_id' | 'created_at' | 'updated_at'>
+
+/** Categoria criada pelo usuário (as padrão ficam em lib/categories.ts). */
+export interface Category {
+  id: string
+  name: string
+  kind: TransactionKind
+  color: string
+  created_at: string
+  updated_at?: string
+}
 
 export interface FinanceProfile {
   id: string
@@ -31,6 +43,7 @@ export interface FinanceProfile {
   opening_balance: number
   monthly_goal: number
   created_at: string
+  updated_at?: string
 }
 
 export interface Goal {
@@ -41,6 +54,7 @@ export interface Goal {
   saved: number
   deadline: string | null
   created_at: string
+  updated_at?: string
 }
 
 /** Um item do cupom (ex.: "ARROZ 5KG  1 UN x 24,90  24,90"). */

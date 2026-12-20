@@ -2,7 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Image, Trash2, X } from 'lucide-react'
 import type { PaymentMethod, Transaction, TransactionInput, TransactionKind } from '../types'
 import { nowTimeLocal, parseAmount, todayLocal } from '../lib/finance'
-import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, METHOD_LABEL } from '../lib/categories'
+import { METHOD_LABEL } from '../lib/categories'
+import { CategorySelect } from './CategoryModal'
 import { receiptUrl } from '../lib/db'
 
 type Props = {
@@ -30,7 +31,6 @@ export default function TransactionModal({ initial, defaults, onClose, onSave, o
   const [photo, setPhoto] = useState<string | null>(null)
 
   useEffect(() => { if (initial?.receipt_path) void receiptUrl(initial.receipt_path).then(setPhoto) }, [initial?.receipt_path])
-  const cats = kind === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -67,7 +67,7 @@ export default function TransactionModal({ initial, defaults, onClose, onSave, o
       <div className="form-row three">
         <label>Data<input type="date" value={date} onChange={e => setDate(e.target.value)} required /></label>
         <label>Hora<input type="time" value={time} onChange={e => setTime(e.target.value)} /></label>
-        <label>Categoria<select value={category} onChange={e => setCategory(e.target.value)}>{[...new Set([...cats, category])].map(c => <option key={c}>{c}</option>)}</select></label>
+        <label>Categoria<CategorySelect kind={kind} value={category} onChange={setCategory}/></label>
       </div>
       {kind === 'expense' && <div className="chip-row" role="radiogroup" aria-label="Forma de pagamento">{(Object.keys(METHOD_LABEL) as PaymentMethod[]).map(m => <button type="button" key={m} role="radio" aria-checked={method === m} className={`chip ${method === m ? 'on' : ''}`} onClick={() => setMethod(m)}>{METHOD_LABEL[m]}</button>)}</div>}
       <div className="check-row">

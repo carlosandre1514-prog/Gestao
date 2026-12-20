@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { db, deleteReceipt, newId, nowIso, requestPersistence } from './db'
-import type { FinanceProfile, Goal, Transaction, TransactionInput } from '../types'
+import { db, deleteReceipt, markDeleted, newId, nowIso, requestPersistence } from './db'
+import type { Category, FinanceProfile, Goal, Transaction, TransactionInput, TransactionKind } from '../types'
 
 const ACTIVE_KEY = 'finora.activeProfile'
 
@@ -13,6 +13,7 @@ export function useFinance() {
   const [activeId, setActiveIdState] = useState<string | null>(() => localStorage.getItem(ACTIVE_KEY))
   const [items, setItems] = useState<Transaction[]>([])
   const [goals, setGoals] = useState<Goal[]>([])
+  const [categories, setCategories] = useState<Category[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -37,6 +38,7 @@ export function useFinance() {
         list = [first]
       }
       list.sort((a, b) => a.created_at.localeCompare(b.created_at))
+      setCategories((await d.getAll('categories')).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')))
       setProfiles(list)
       const chosen = list.find(p => p.id === localStorage.getItem(ACTIVE_KEY))?.id ?? list[0].id
       setActiveId(chosen)
@@ -61,29 +63,33 @@ export function useFinance() {
     const profileId = need()
     const d = await db()
     const prev = id ? await d.get('transactions', id) : undefined
-    await d.put('transactions', { ...data, id: id ?? newId(), profile_id: prev?.profile_id ?? profileId, created_at: prev?.created_at ?? nowIso() })
+    const at = nowIso()
+    await d.put('transactions', { ...data, id: id ?? newId(), profile_id: prev?.profile_id ?? profileId, created_at: prev?.created_at ?? at, updated_at: at })
     await refresh()
   }
   async function insertMany(rows: TransactionInput[]) {
     const profileId = need()
     const tx = (await db()).transaction('transactions', 'readwrite')
     const at = nowIso()
-    for (const r of rows) await tx.store.put({ ...r, id: newId(), profile_id: profileId, created_at: at })
+    for (const r of rows) await tx.store.put({ ...r, id: newId(), profile_id: profileId, created_at: at, updated_at: at })
     await tx.done
     await refresh()
   }
   async function deleteTransaction(t: Transaction) {
     await (await db()).delete('transactions', t.id)
+    await markDeleted('transactions', [t.id])
     if (t.receipt_path) await deleteReceipt(t.receipt_path)
     await refresh()
   }
   async function togglePaid(t: Transaction) {
-    setItems(list => list.map(x => (x.id === t.id ? { ...x, is_paid: !x.is_paid } : x)))
-    await (await db()).put('transactions', { ...t, is_paid: !t.is_paid })
+    const next = { ...t, is_paid: !t.is_paid, updated_at: nowIso() }
+    setItems(list => list.map(x => (x.id === t.id ? next : x)))
+    await (await db()).put('transactions', next)
   }
 
   async function createProfile(name: string, emoji: string) {
-    const p: FinanceProfile = { id: newId(), name, emoji, opening_balance: 0, monthly_goal: 0, created_at: nowIso() }
+    const at = nowIso()
+    const p: FinanceProfile = { id: newId(), name, emoji, opening_balance: 0, monthly_goal: 0, created_at: at, updated_at: at }
     await (await db()).put('profiles', p)
     setProfiles(list => [...list, p])
     await switchProfile(p.id)
@@ -92,8 +98,9 @@ export function useFinance() {
     const d = await db()
     const cur = await d.get('profiles', id)
     if (!cur) return
-    await d.put('profiles', { ...cur, ...patch })
-    setProfiles(list => list.map(p => (p.id === id ? { ...p, ...patch } : p)))
+    const next = { ...cur, ...patch, updated_at: nowIso() }
+    await d.put('profiles', next)
+    setProfiles(list => list.map(p => (p.id === id ? next : p)))
   }
   async function deleteProfile(id: string) {
     if (profiles.length <= 1) throw new Error('Mantenha pelo menos um perfil.')
@@ -102,6 +109,9 @@ export function useFinance() {
     for (const t of txs) { await d.delete('transactions', t.id); if (t.receipt_path) await deleteReceipt(t.receipt_path) }
     for (const g of gls) await d.delete('goals', g.id)
     await d.delete('profiles', id)
+    await markDeleted('transactions', txs.map(t => t.id))
+    await markDeleted('goals', gls.map(g => g.id))
+    await markDeleted('profiles', [id])
     const rest = profiles.filter(p => p.id !== id)
     setProfiles(rest)
     await switchProfile(rest[0].id)
@@ -111,17 +121,47 @@ export function useFinance() {
     const profileId = need()
     const d = await db()
     const prev = id ? await d.get('goals', id) : undefined
-    await d.put('goals', { ...data, id: id ?? newId(), profile_id: prev?.profile_id ?? profileId, created_at: prev?.created_at ?? nowIso() })
+    const at = nowIso()
+    await d.put('goals', { ...data, id: id ?? newId(), profile_id: prev?.profile_id ?? profileId, created_at: prev?.created_at ?? at, updated_at: at })
     await refresh()
   }
   async function deleteGoal(id: string) {
     await (await db()).delete('goals', id)
+    await markDeleted('goals', [id])
     await refresh()
+  }
+
+  /* ── Categorias personalizadas (valem para todos os perfis) ── */
+  const loadCategories = async () => setCategories((await (await db()).getAll('categories')).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')))
+  async function saveCategory(data: { name: string; kind: TransactionKind; color: string }, id?: string) {
+    const name = data.name.trim().replace(/\s+/g, ' ')
+    if (!name) throw new Error('Dê um nome para a categoria.')
+    const d = await db()
+    const all = await d.getAll('categories')
+    if (all.some(c => c.id !== id && c.kind === data.kind && c.name.toLowerCase() === name.toLowerCase())) throw new Error('Já existe uma categoria com esse nome.')
+    const prev = id ? all.find(c => c.id === id) : undefined
+    const at = nowIso()
+    const cat: Category = { id: id ?? newId(), name, kind: data.kind, color: data.color, created_at: prev?.created_at ?? at, updated_at: at }
+    await d.put('categories', cat)
+    // renomeou: os lançamentos acompanham o novo nome
+    if (prev && prev.name !== name) {
+      const tx = d.transaction('transactions', 'readwrite')
+      for (const t of await tx.store.getAll()) if (t.kind === prev.kind && t.category === prev.name) await tx.store.put({ ...t, category: name, updated_at: at })
+      await tx.done
+      await refresh()
+    }
+    await loadCategories()
+    return cat
+  }
+  async function deleteCategory(c: Category) {
+    await (await db()).delete('categories', c.id)
+    await markDeleted('categories', [c.id])
+    await loadCategories()
   }
 
   const profile = profiles.find(p => p.id === activeId) ?? null
   return {
-    profiles, profile, items, goals, loading, error, setError, reload,
+    profiles, profile, items, goals, categories, saveCategory, deleteCategory, loading, error, setError, reload,
     switchProfile, createProfile, updateProfile, deleteProfile,
     saveTransaction, insertMany, deleteTransaction, togglePaid, saveGoal, deleteGoal,
   }

@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Camera, Download, Printer, ShieldCheck, ShieldAlert, Target, Trash2, Upload } from 'lucide-react'
-import type { FinanceProfile, Goal, Transaction } from '../types'
+import { Camera, Download, GitMerge, Pencil, Plus, Printer, ShieldCheck, ShieldAlert, Target, Trash2 } from 'lucide-react'
+import type { Category, FinanceProfile, Goal, Transaction, TransactionKind } from '../types'
 import { byCategory, fmtDate, money, parseAmount, totals } from '../lib/finance'
-import { METHOD_LABEL } from '../lib/categories'
-import { exportBackup, importBackup, lastBackupAt, markBackupDone, receiptUrl, storageInfo } from '../lib/db'
+import { buildColorMap, EXPENSE_CATEGORIES, INCOME_CATEGORIES, METHOD_LABEL, OTHER_COLOR } from '../lib/categories'
+import CategoryModal from './CategoryModal'
+import { changesSinceBackup, exportBackup, lastBackupAt, markBackupDone, mergeBackup, nowIso, receiptUrl, storageInfo, type MergeResult } from '../lib/db'
 import ProfileIcon, { IconPicker } from './ProfileIcon'
 import DigitalReceiptView from './receipt/DigitalReceiptView'
 
@@ -129,7 +130,6 @@ export function SettingsView({ profile, onUpdate, onDelete, canDelete }: { profi
       <label>Meta de receita do mês (R$)<input inputMode="decimal" value={goal} onChange={e => setGoal(e.target.value)}/></label>
       <div className="inline-actions">{msg && <span className="muted">{msg}</span>}{canDelete && <button type="button" className="button ghost danger" onClick={() => { if (confirm(`Excluir o perfil "${profile.name}" e TODOS os lançamentos dele?`)) void onDelete() }}><Trash2 size={14}/> Excluir perfil</button>}<button className="button primary">Salvar</button></div>
     </form>
-    <DataPanel/>
   </section>
 }
 
@@ -146,41 +146,110 @@ export async function shareOrDownload(file: File) {
 }
 
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} MB`
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-function DataPanel() {
+/* ───────────── Backup (fica no menu "Mais") ───────────── */
+export function BackupView() {
   const [info, setInfo] = useState<{ persisted: boolean; usage: number; quota: number } | null>(null)
+  const [changes, setChanges] = useState<Awaited<ReturnType<typeof changesSinceBackup>> | null>(null)
   const [msg, setMsg] = useState('')
+  const [merged, setMerged] = useState<MergeResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [last, setLast] = useState(lastBackupAt())
-  useEffect(() => { void storageInfo().then(setInfo) }, [])
+  const refresh = () => { void storageInfo().then(setInfo); void changesSinceBackup().then(setChanges) }
+  useEffect(refresh, [])
 
   async function backup() {
-    setBusy(true); setMsg('')
-    try { await shareOrDownload(await exportBackup()); markBackupDone(); setLast(lastBackupAt()); setMsg('Backup gerado.') }
+    setBusy(true); setMsg(''); setMerged(null)
+    const startedAt = nowIso()
+    try { await shareOrDownload(await exportBackup()); markBackupDone(startedAt); setLast(startedAt); setMsg('Backup feito. Pode apagar os arquivos de backup antigos: este já tem tudo.'); refresh() }
     catch (e) { if ((e as Error).name !== 'AbortError') setMsg((e as Error).message) }
     setBusy(false)
   }
-  async function restore(file: File | undefined) {
-    if (!file || !confirm('Restaurar este backup? Os dados atuais do aparelho serão substituídos pelos do arquivo.')) return
-    setBusy(true); setMsg('')
-    try { const r = await importBackup(file); alert(`Backup restaurado: ${r.transactions} lançamentos em ${r.profiles} perfil(is).`); location.reload() }
-    catch (e) { setMsg((e as Error).message); setBusy(false) }
+  async function merge(file: File | undefined) {
+    if (!file) return
+    setBusy(true); setMsg(''); setMerged(null)
+    try { setMerged(await mergeBackup(file)); refresh() }
+    catch (e) { setMsg((e as Error).message) }
+    setBusy(false)
+  }
+  const pending = changes ? changes.created + changes.updated + changes.removed : 0
+
+  return <section className="backup-grid">
+    <article className="panel glass backup-main">
+      <h2>Backup de todos os dados</h2>
+      <p className="muted">Inclui <b>tudo</b> do app: todos os perfis, lançamentos, metas, categorias, comprovantes digitais e as fotos.</p>
+
+      <div className="backup-status">
+        <div><span>Último backup</span><strong>{last ? new Date(last).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'Nunca'}</strong></div>
+        <div><span>Mudanças desde então</span><strong className={pending ? 'warn' : 'positive'}>{changes ? (pending ? plural(pending, 'mudança', 'mudanças') : 'Nenhuma') : '…'}</strong></div>
+      </div>
+      {changes && pending > 0 && <ul className="change-list">
+        {changes.created > 0 && <li><i className="dot new"/>{plural(changes.created, 'item novo', 'itens novos')}</li>}
+        {changes.updated > 0 && <li><i className="dot upd"/>{plural(changes.updated, 'item alterado', 'itens alterados')}</li>}
+        {changes.removed > 0 && <li><i className="dot del"/>{plural(changes.removed, 'item excluído', 'itens excluídos')}</li>}
+      </ul>}
+      {changes && <small className="muted">No total: {plural(changes.total, 'registro', 'registros')} e {plural(changes.photos, 'foto', 'fotos')}.</small>}
+
+      <button className="button primary big" onClick={() => void backup()} disabled={busy}><Download size={17}/> {busy ? 'Aguarde…' : 'Fazer backup dos dados'}</button>
+      {msg && <p className="muted small">{msg}</p>}
+    </article>
+
+    <article className="panel glass">
+      <h2>Juntar com um backup</h2>
+      <p className="muted">Escolha um arquivo de backup (de outro aparelho ou de antes de reinstalar). O app <b>mescla</b> com o que já está aqui — nada é apagado nem repetido.</p>
+      <label className={`button secondary ${busy ? 'disabled' : ''}`}><GitMerge size={15}/> Escolher arquivo de backup<input type="file" accept="application/json,.json" hidden onChange={e => { void merge(e.target.files?.[0]); e.target.value = '' }}/></label>
+      {merged && <div className="merge-result">
+        <strong>{merged.added + merged.updated + merged.removed + merged.photos ? 'Dados mesclados' : 'Tudo já estava em dia'}</strong>
+        <span>{plural(merged.added, 'item acrescentado', 'itens acrescentados')}{merged.details ? ` (${merged.details})` : ''} · {plural(merged.updated, 'atualizado', 'atualizados')} · {plural(merged.same, 'já igual', 'já iguais')}{merged.removed ? ` · ${plural(merged.removed, 'excluído', 'excluídos')}` : ''}{merged.photos ? ` · ${plural(merged.photos, 'foto nova', 'fotos novas')}` : ''}</span>
+        <button className="button secondary" onClick={() => location.reload()}>Ver os dados</button>
+      </div>}
+    </article>
+
+    <article className="panel glass help-panel">
+      <h2>Como funciona</h2>
+      <ul className="how-list">
+        <li><b>Sem duplicar:</b> cada lançamento tem uma identificação própria e a data da última alteração. Ao juntar backups, o que já existe é comparado e só o que é novo entra; se algo mudou, fica a versão mais recente.</li>
+        <li><b>Exclusões respeitadas:</b> o que você apagou não volta ao juntar um backup antigo.</li>
+        <li><b>Sempre a versão completa:</b> o celular não deixa o app editar um arquivo já salvo, então cada backup é um arquivo novo com tudo atualizado. Guarde só o mais recente.</li>
+      </ul>
+      {info && <div className={`storage-status ${info.persisted ? 'ok' : 'warn'}`}>
+        {info.persisted ? <ShieldCheck size={18}/> : <ShieldAlert size={18}/>}
+        <div><strong>{info.persisted ? 'Armazenamento protegido' : 'Armazenamento não protegido'}</strong>
+          <span>{info.persisted ? 'O sistema não vai apagar estes dados por falta de espaço.' : 'Instale o app na tela inicial para o celular proteger os dados.'} Usando {mb(info.usage)}.</span></div>
+      </div>}
+      <p className="muted small">Os dados ficam só neste aparelho. Desinstalar o app ou limpar os dados do navegador apaga tudo — por isso vale fazer backup de vez em quando.</p>
+    </article>
+  </section>
+}
+
+/* ───────────── Categorias ───────────── */
+export function CategoriesView({ items, custom, onDelete }: { items: Transaction[]; custom: Category[]; onDelete: (c: Category) => Promise<void> }) {
+  const [editing, setEditing] = useState<{ cat?: Category | null; kind: TransactionKind } | null>(null)
+  const count = (name: string, kind: TransactionKind) => items.filter(t => t.kind === kind && t.category === name).length
+
+  const block = (kind: TransactionKind) => {
+    const mine = custom.filter(c => c.kind === kind)
+    const defaults = kind === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES
+    const ranked = [...defaults].sort((a, b) => count(b, kind) - count(a, kind)).filter(n => count(n, kind) > 0)
+    const auto = buildColorMap(ranked, mine)
+    return <article className="panel glass cat-block">
+      <div className="panel-heading"><div><div><h2>{kind === 'income' ? 'Categorias de receita' : 'Categorias de despesa'}</h2><p>{mine.length ? plural(mine.length, 'criada por você', 'criadas por você') : 'Nenhuma criada por você ainda'}</p></div></div>
+        <button className="button secondary" onClick={() => setEditing({ kind })}><Plus size={15}/> Nova</button></div>
+      {mine.length > 0 && <div className="cat-list">{mine.map(c => <div className="cat-item" key={c.id}>
+        <i style={{ background: c.color }}/><div><strong>{c.name}</strong><span>{plural(count(c.name, kind), 'lançamento', 'lançamentos')} neste perfil</span></div>
+        <button className="icon-button" onClick={() => setEditing({ cat: c, kind })} aria-label={`Editar ${c.name}`}><Pencil size={15}/></button>
+        <button className="icon-button" onClick={() => { const n = count(c.name, kind); if (confirm(`Excluir a categoria "${c.name}"?${n ? `\n\n${n} lançamento(s) continuam com esse nome, mas aparecem em "Outras" nos gráficos.` : ''}`)) void onDelete(c) }} aria-label={`Excluir ${c.name}`}><Trash2 size={15}/></button>
+      </div>)}</div>}
+      <span className="field-label">Padrão do app</span>
+      <div className="cat-chips">{defaults.map(n => <span key={n} className="cat-chip"><i style={{ background: auto.get(n) ?? OTHER_COLOR }}/>{n}</span>)}</div>
+    </article>
   }
 
-  return <article className="panel glass help-panel">
-    <h2>Seus dados</h2>
-    <p>Tudo — lançamentos, metas e fotos dos comprovantes — fica salvo <b>só neste aparelho</b>, no banco interno do app. Nada é enviado para a internet, e o app funciona sem conexão.</p>
-    {info && <div className={`storage-status ${info.persisted ? 'ok' : 'warn'}`}>
-      {info.persisted ? <ShieldCheck size={18}/> : <ShieldAlert size={18}/>}
-      <div><strong>{info.persisted ? 'Armazenamento protegido' : 'Armazenamento não protegido'}</strong>
-        <span>{info.persisted ? 'O sistema não vai apagar estes dados por falta de espaço.' : 'Instale o app na tela inicial para o celular proteger os dados.'} Usando {mb(info.usage)}.</span></div>
-    </div>}
-    <p className="muted small">Atenção: desinstalar o app ou limpar os dados do navegador apaga tudo. Por isso, faça um backup de vez em quando e guarde o arquivo onde quiser.</p>
-    <div className="data-actions">
-      <button className="button primary" onClick={() => void backup()} disabled={busy}><Download size={15}/> Fazer backup</button>
-      <label className={`button secondary ${busy ? 'disabled' : ''}`}><Upload size={15}/> Restaurar backup<input type="file" accept="application/json,.json" hidden onChange={e => void restore(e.target.files?.[0])}/></label>
-    </div>
-    <span className="muted small">{last ? `Último backup: ${new Date(last).toLocaleString('pt-BR')}` : 'Nenhum backup feito ainda.'}</span>
-    {msg && <span className="muted small">{msg}</span>}
-  </article>
+  return <section className="cat-grid">
+    {block('expense')}
+    {block('income')}
+    <p className="muted small cat-note">As categorias padrão recebem cores automáticas conforme o uso; as que ficam cinza aparecem como “Outras” nos gráficos. As suas sempre aparecem com a cor que você escolheu.</p>
+    {editing && <CategoryModal initial={editing.cat} kind={editing.kind} onClose={() => setEditing(null)}/>}
+  </section>
 }

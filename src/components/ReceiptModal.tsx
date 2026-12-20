@@ -5,6 +5,7 @@ import { analyzeReceipt, compressImage } from '../lib/receipt'
 import { emptyReceipt } from '../lib/receiptScan'
 import { receiptUrl, saveReceiptBlob } from '../lib/db'
 import { EXPENSE_CATEGORIES, METHOD_LABEL } from '../lib/categories'
+import { CategorySelect } from './CategoryModal'
 import { money, parseAmount, todayLocal } from '../lib/finance'
 import DigitalReceiptView from './receipt/DigitalReceiptView'
 
@@ -188,7 +189,7 @@ export default function ReceiptModal({ existing, onClose, onSave, onDelete }: Pr
           {r.items.length > 0 && <button type="button" className="text-button left" onClick={() => upd({ subtotal: itemsSum, total: round2(itemsSum - r.discount), amount_paid: round2(itemsSum - r.discount + r.change) })}>Usar a soma dos itens como total ({money(round2(itemsSum - r.discount))})</button>}
 
           <div className="chip-row" role="radiogroup" aria-label="Forma de pagamento">{(Object.keys(METHOD_LABEL) as PaymentMethod[]).map(m => <button type="button" key={m} role="radio" aria-checked={method === m} className={`chip ${method === m ? 'on' : ''}`} onClick={() => setMethod(m)}>{METHOD_LABEL[m]}</button>)}</div>
-          <div className="form-row"><label>Detalhe do pagamento<input value={r.payment_detail} onChange={e => upd({ payment_detail: e.target.value })} placeholder="Ex.: Visa final 1234, 3x"/></label><label>Categoria<select value={category} onChange={e => setCategory(e.target.value)}>{EXPENSE_CATEGORIES.map(c => <option key={c}>{c}</option>)}</select></label></div>
+          <div className="form-row"><label>Detalhe do pagamento<input value={r.payment_detail} onChange={e => upd({ payment_detail: e.target.value })} placeholder="Ex.: Visa final 1234, 3x"/></label><label>Categoria<CategorySelect kind="expense" value={category} onChange={setCategory}/></label></div>
           <label>Descrição no histórico<input value={description} onChange={e => setDescription(e.target.value)} placeholder={`Compra em ${r.merchant || '...'}`}/></label>
           {r.raw_text && <details className="raw-text"><summary>Texto lido da foto</summary><pre>{r.raw_text}</pre></details>}
         </div>}

@@ -15,11 +15,32 @@ export const SERIES = { income: '#338ced', expense: '#e76624', profit: '#00a888'
  */
 export const CATEGORY_SLOTS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef']
 export const OTHER_COLOR = '#7c7489'
-export function buildColorMap(ranked: string[]) {
+
+/** Cores para escolher ao criar uma categoria (todas legíveis no fundo escuro). */
+export const CATEGORY_PALETTE: { color: string; name: string }[] = [
+  { color: '#338ced', name: 'Azul' }, { color: '#3e63dd', name: 'Anil' }, { color: '#12a5b8', name: 'Ciano' }, { color: '#00a888', name: 'Água-marinha' },
+  { color: '#0aac23', name: 'Verde' }, { color: '#7cb342', name: 'Verde-oliva' }, { color: '#c8b400', name: 'Mostarda' }, { color: '#ffc53d', name: 'Amarelo' },
+  { color: '#d28e05', name: 'Âmbar' }, { color: '#e76624', name: 'Laranja' }, { color: '#e5484d', name: 'Vermelho' }, { color: '#b23a48', name: 'Vinho' },
+  { color: '#e24d8b', name: 'Rosa' }, { color: '#ff8fa3', name: 'Rosa-claro' }, { color: '#d6409f', name: 'Magenta' }, { color: '#9887ef', name: 'Lavanda' },
+  { color: '#7b5cd6', name: 'Violeta' }, { color: '#a1663f', name: 'Marrom' }, { color: '#c9a27c', name: 'Areia' }, { color: '#9aa4b2', name: 'Cinza-azulado' },
+]
+
+const rgb = (hex: string) => { const n = parseInt(hex.replace('#', ''), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255] }
+function colorDistance(a: string, b: string) { const [x, y] = [rgb(a), rgb(b)]; return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) }
+
+/**
+ * Mapa categoria → cor. Categorias criadas por você usam a cor que você escolheu;
+ * as padrão mais usadas (todo o histórico) recebem as cores fixas, sem repetir as suas.
+ */
+export function buildColorMap(ranked: string[], custom: { name: string; color: string }[] = []) {
   const map = new Map<string, string>()
-  ranked.slice(0, CATEGORY_SLOTS.length).forEach((name, i) => map.set(name, CATEGORY_SLOTS[i]))
+  for (const c of custom) map.set(c.name, c.color)
+  // cores automáticas parecidas com as que você escolheu ficam de fora, para não confundir no gráfico
+  const free = CATEGORY_SLOTS.filter(slot => !custom.some(c => colorDistance(c.color, slot) < 70))
+  ranked.filter(n => !map.has(n)).slice(0, free.length).forEach((name, i) => map.set(name, free[i]))
   return map
 }
+
 /** Junta categorias sem cor fixa em "Outras". */
 export function withColors<T extends { name: string; value: number; pct: number }>(list: T[], colors: Map<string, string>) {
   const colored = list.filter(c => colors.has(c.name)).map(c => ({ ...c, color: colors.get(c.name)! }))

@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   LayoutDashboard, ArrowLeftRight, Camera, Target, ChartNoAxesCombined, Settings, Search, Plus, Menu, X,
-  CircleAlert, RefreshCw, FileUp, ChevronLeft, ChevronRight, ChevronDown, Check, Download, Smartphone, Ellipsis, ReceiptText,
+  CircleAlert, RefreshCw, FileUp, ChevronLeft, ChevronRight, ChevronDown, Check, Smartphone, Ellipsis, ReceiptText, Tags, DatabaseBackup,
 } from 'lucide-react'
-import { exportBackup, lastBackupAt, markBackupDone } from './lib/db'
 import { currentMonthLocal, inMonth, inYear, monthLabel, shiftMonth } from './lib/finance'
 import { useFinance } from './lib/useFinance'
 import { useIsMobile } from './lib/useIsMobile'
+import { CategoriesProvider } from './lib/categoriesContext'
 import type { Transaction, TransactionInput } from './types'
 import TransactionModal from './components/TransactionModal'
 import ReceiptModal from './components/ReceiptModal'
@@ -15,32 +15,32 @@ import ProfileModal from './components/ProfileModal'
 import ProfileIcon from './components/ProfileIcon'
 import Dashboard from './components/Dashboard'
 import TransactionsView from './components/TransactionsView'
-import { GoalsView, ReceiptsView, ReportView, SettingsView, shareOrDownload } from './components/OtherViews'
+import { BackupView, CategoriesView, GoalsView, ReceiptsView, ReportView, SettingsView } from './components/OtherViews'
 
 type InstallPrompt = Event & { prompt: () => Promise<void> }
 
 const nav = [
   ['Dashboard', LayoutDashboard], ['Movimentações', ArrowLeftRight], ['Comprovantes', Camera],
-  ['Metas', Target], ['Relatórios', ChartNoAxesCombined], ['Configurações', Settings],
+  ['Metas', Target], ['Categorias', Tags], ['Relatórios', ChartNoAxesCombined], ['Backup', DatabaseBackup], ['Configurações', Settings],
 ] as const
 type Page = (typeof nav)[number][0]
 
 const TITLES: Record<Page, string> = {
   Dashboard: 'Seu financeiro, em um só lugar.', Movimentações: 'Entradas e despesas', Comprovantes: 'Seus comprovantes',
-  Metas: 'Metas', Relatórios: 'Relatório e PDF', Configurações: 'Configurações do perfil',
+  Metas: 'Metas', Categorias: 'Suas categorias', Relatórios: 'Relatório e PDF', Backup: 'Backup dos dados', Configurações: 'Configurações do perfil',
 }
 // Títulos curtos para a tela do celular.
 const MOBILE_TITLES: Record<Page, string> = {
   Dashboard: 'Visão geral', Movimentações: 'Movimentações', Comprovantes: 'Comprovantes',
-  Metas: 'Metas', Relatórios: 'Relatório', Configurações: 'Configurações',
+  Metas: 'Metas', Categorias: 'Categorias', Relatórios: 'Relatório', Backup: 'Backup', Configurações: 'Configurações',
 }
-const MORE_PAGES: Page[] = ['Metas', 'Relatórios', 'Configurações']
+const MORE_PAGES: Page[] = ['Metas', 'Categorias', 'Relatórios', 'Backup', 'Configurações']
+const NO_PERIOD: Page[] = ['Configurações', 'Metas', 'Categorias', 'Backup']
 
 type Modal = { type: 'tx'; tx?: Transaction | null; defaults?: Partial<TransactionInput> } | { type: 'receipt'; tx?: Transaction | null } | { type: 'import' } | { type: 'profile' } | null
 
 export default function App() {
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null)
-  const [backupDismissed, setBackupDismissed] = useState(false)
   const [modal, setModal] = useState<Modal>(null)
   const [active, setActive] = useState<Page>('Dashboard')
   const [period, setPeriod] = useState(currentMonthLocal())
@@ -81,11 +81,6 @@ export default function App() {
 
   const periodLabel = mode === 'month' ? monthLabel(period) : `Ano de ${year}`
   const error = fin.error
-  const last = lastBackupAt()
-  const needsBackup = !backupDismissed && fin.items.length >= 15 && (!last || Date.now() - new Date(last).getTime() > 30 * 864e5)
-  async function quickBackup() {
-    try { await shareOrDownload(await exportBackup()); markBackupDone(); setBackupDismissed(true) } catch { /* cancelado */ }
-  }
   const go = (page: string) => { setActive(page as Page); setMobileNav(false); setMoreOpen(false); window.scrollTo({ top: 0 }) }
   useEffect(() => { if (!isMobile) { setMoreOpen(false); setSearchOpen(false) } else setMobileNav(false) }, [isMobile])
   // Botão "voltar" do Android fecha o menu "Mais" em vez de sair do app.
@@ -102,12 +97,12 @@ export default function App() {
       if (history.state?.finoraSheet) history.back()
     }
   }, [moreOpen])
-  const showPeriod = active !== 'Configurações' && active !== 'Metas'
+  const showPeriod = !NO_PERIOD.includes(active)
   const openReceipt = () => setModal({ type: 'receipt' })
   // Gasto com comprovante abre o comprovante digital; os demais abrem o formulário comum.
   const openTx = (tx: Transaction) => setModal(tx.receipt || tx.receipt_path ? { type: 'receipt', tx } : { type: 'tx', tx })
 
-  return <div className={`app-shell ${isMobile ? 'is-mobile' : ''}`}>
+  return <CategoriesProvider custom={fin.categories} save={fin.saveCategory}><div className={`app-shell ${isMobile ? 'is-mobile' : ''}`}>
     {!isMobile && <aside className={`sidebar ${mobileNav ? 'open' : ''}`}>
       <div className="brand"><div className="brand-mark"><ChartNoAxesCombined size={27}/></div><div><strong>FINORA</strong><span>Gestão Financeira</span></div><button className="mobile-close icon-button" onClick={() => setMobileNav(false)} aria-label="Fechar menu"><X/></button></div>
       <nav>{nav.map(([label, Icon]) => <button key={label} className={`nav-item ${active === label ? 'selected' : ''}`} onClick={() => go(label)}><Icon size={18}/><span>{label}</span></button>)}</nav>
@@ -141,7 +136,7 @@ export default function App() {
       {isMobile && searchOpen && <div className="m-search search-box"><Search size={17}/><input autoFocus value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar descrição, local ou categoria"/></div>}
 
       <section className={`welcome-row ${isMobile ? 'compact' : ''}`}>
-        {!isMobile && <div><span className="eyebrow">{fin.profile ? fin.profile.name.toUpperCase() : 'VISÃO GERAL'}</span><h1>{TITLES[active]}</h1><p>{active === 'Configurações' || active === 'Metas' ? 'Ajuste seu perfil financeiro.' : `Período: ${periodLabel}`}</p></div>}
+        {!isMobile && <div><span className="eyebrow">{fin.profile ? fin.profile.name.toUpperCase() : 'VISÃO GERAL'}</span><h1>{TITLES[active]}</h1><p>{active === 'Backup' ? 'Todos os perfis, lançamentos, categorias e fotos.' : active === 'Categorias' ? 'Valem para todos os perfis.' : !showPeriod ? 'Ajuste seu perfil financeiro.' : `Período: ${periodLabel}`}</p></div>}
         <div className="toolbar">
           {showPeriod && <>
             <div className="seg" role="group" aria-label="Visão"><button className={mode === 'month' ? 'on' : ''} onClick={() => setMode('month')}>Mensal</button><button className={mode === 'year' ? 'on' : ''} onClick={() => setMode('year')}>Anual</button></div>
@@ -159,7 +154,6 @@ export default function App() {
         </div>
       </section>
 
-      {needsBackup && (!isMobile || active === 'Dashboard') && <div className="notice"><Download size={18}/><div><strong>Que tal fazer um backup?</strong><span>{last ? 'Seu último backup tem mais de 30 dias.' : 'Você ainda não fez nenhum backup.'} Os dados ficam só neste aparelho — guarde uma cópia por segurança.</span></div><button className="button secondary" onClick={() => void quickBackup()}>Fazer backup</button><button className="icon-button" onClick={() => setBackupDismissed(true)} aria-label="Agora não"><X size={15}/></button></div>}
       {error && <div className="notice error"><CircleAlert size={18}/><div><strong>Algo deu errado.</strong><span>{error}</span></div><button className="icon-button" onClick={() => { fin.setError(''); void fin.reload() }} aria-label="Tentar de novo"><RefreshCw size={17}/></button></div>}
       {search && <div className="notice neutral"><Search size={16}/><div><span>{visibleItems.length} resultado(s) para “{search}” no período · {searchedAll.length} no total</span></div><button className="text-button" onClick={() => setSearch('')}>Limpar</button></div>}
 
@@ -168,6 +162,8 @@ export default function App() {
       {active === 'Comprovantes' && <ReceiptsView items={visibleItems} onEdit={openTx} onReceipt={openReceipt}/>}
       {active === 'Metas' && <GoalsView goals={fin.goals} onSave={fin.saveGoal} onDelete={fin.deleteGoal}/>}
       {active === 'Relatórios' && <ReportView items={visibleItems} profile={fin.profile} periodLabel={periodLabel}/>}
+      {active === 'Categorias' && <CategoriesView items={fin.items} custom={fin.categories} onDelete={fin.deleteCategory}/>}
+      {active === 'Backup' && <BackupView/>}
       {active === 'Configurações' && <SettingsView profile={fin.profile} canDelete={fin.profiles.length > 1} onUpdate={patch => fin.updateProfile(fin.profile!.id, patch)} onDelete={() => fin.deleteProfile(fin.profile!.id)}/>}
 
       {!isMobile && <footer className="footer"><span>FINORA • Gestão Financeira</span><span>Seus dados pertencem a você.</span></footer>}
@@ -193,7 +189,7 @@ export default function App() {
         </div>
         <span className="sheet-label">Áreas</span>
         <div className="sheet-list">
-          {nav.filter(([l]) => MORE_PAGES.includes(l)).map(([label, Icon]) => <button key={label} className={active === label ? 'on' : ''} onClick={() => go(label)}><Icon size={19}/><span>{label}</span><ChevronRight size={16}/></button>)}
+          {nav.filter(([l]) => MORE_PAGES.includes(l)).map(([label, Icon]) => <button key={label} className={active === label ? 'on' : ''} onClick={() => go(label)}><Icon size={19}/><span>{label === 'Backup' ? 'Fazer backup dos dados' : label}</span><ChevronRight size={16}/></button>)}
           {installPrompt && <button onClick={() => { void installPrompt.prompt(); setInstallPrompt(null); setMoreOpen(false) }}><Smartphone size={19}/><span>Instalar app</span><ChevronRight size={16}/></button>}
         </div>
       </div>
@@ -203,5 +199,5 @@ export default function App() {
     {modal?.type === 'receipt' && <ReceiptModal existing={modal.tx} onClose={() => setModal(null)} onSave={fin.saveTransaction} onDelete={fin.deleteTransaction}/>}
     {modal?.type === 'import' && <ImportModal onClose={() => setModal(null)} onImport={fin.insertMany}/>}
     {modal?.type === 'profile' && <ProfileModal onClose={() => setModal(null)} onCreate={fin.createProfile}/>}
-  </div>
+  </div></CategoriesProvider>
 }
