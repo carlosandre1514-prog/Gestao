@@ -5,8 +5,8 @@ App de controle de gastos para o celular e o computador. Abre no navegador, inst
 ## O que ele faz
 
 - **Foto do comprovante.** Fotografe o cupom, a nota, o papel da maquininha ou o comprovante do Pix. O app lê loja, CNPJ, endereço, itens, descontos, total, forma de pagamento, data e hora, e monta um comprovante digital com cara de papel. Dá para corrigir tudo antes de salvar. A leitura acontece no aparelho: a foto não é enviada para lugar nenhum.
-- **Extrato e fatura do banco** (CSV ou OFX), com conferência antes de entrar. O que já foi importado é reconhecido e não entra duas vezes.
-- **Início:** saldo em conta, receitas, despesas, quanto sobra no mês, o que vence e comparação com o mês anterior.
+- **Extrato e fatura do banco** (CSV ou OFX), com conferência antes de entrar. O que já foi importado é reconhecido e não entra duas vezes. Conta em aberto e fatura de cartão que aparecem pagas no extrato são marcadas como pagas.
+- **Início:** saldo em conta (com um toque ele se acerta com o do banco), receitas, despesas, quanto sobra no mês, o que vence e comparação com o mês anterior.
 - **Lançamentos:** busca, filtros, parcelas e exportação para planilha.
 - **Contas:** o que vence nos próximos dias e as contas fixas que se repetem todo mês.
 - **Cartões:** fatura pelo dia de fechamento, limite e compras parceladas.

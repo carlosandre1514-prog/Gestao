@@ -111,7 +111,7 @@ function sell(s: Site) {
 <article><h3>Fatura do cartão</h3><p>Cada compra cai na fatura certa, e as parcelas dos próximos meses já aparecem contadas.</p>${img(s, 'cartao.webp', 'Cartão com a fatura de janeiro, limite livre, fechamento e vencimento', 780, 700)}</article>
 <article><h3>Contas que vencem</h3><p>Aluguel, internet e salário se repetem sozinhos. Você vê os próximos 30 dias e marca quando pagar.</p>${img(s, 'contas.webp', 'Lista de contas a vencer: fatura do cartão, aluguel e conta de luz', 780, 700)}</article>
 <article><h3>Limites e metas</h3><p>Diga quanto aceita gastar com mercado ou lazer. A barra mostra quanto ainda falta para chegar lá.</p>${img(s, 'limites.webp', 'Limites por categoria com barra de quanto já foi gasto', 780, 700)}</article>
-<article><h3>Extrato do banco</h3><p>Importe o arquivo do banco (OFX ou CSV) e revise antes de salvar. O que já foi lançado ele reconhece e não soma duas vezes.</p>${img(s, 'extrato.webp', 'Revisão de um extrato importado, com os lançamentos repetidos separados', 780, 700)}</article>
+<article><h3>Extrato do banco</h3><p>Importe o arquivo do banco (OFX ou CSV) e revise antes de salvar. O app reconhece o que você já lançou, para não somar duas vezes, e dá baixa na fatura que foi paga.</p>${img(s, 'extrato.webp', 'Revisão de um extrato importado, com os lançamentos repetidos separados', 780, 700)}</article>
 </div></div></section>
 
 <section class="private"><div class="wrap">
