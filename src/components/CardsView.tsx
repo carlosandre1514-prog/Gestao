@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { CheckCircle2, ChevronLeft, ChevronRight, CreditCard, FileUp, Pencil, Plus, Trash2, Undo2 } from 'lucide-react'
 import type { Card, Transaction } from '../types'
-import { bestBuyDay, currentInvoice, INVOICE_LABEL, invoiceOf, usedLimit } from '../lib/cards'
+import { bestBuyDay, canClose, currentInvoice, INVOICE_LABEL, invoiceOf, usedLimit } from '../lib/cards'
 import { dueLabel } from '../lib/due'
 import { daysBetween, fmtDate, money, monthName, plural, shiftMonth, todayLocal } from '../lib/finance'
 import { useFin } from '../lib/financeContext'
@@ -34,7 +34,7 @@ export default function CardsView({ onEdit, onNew, onImport }: Props) {
 
   return <>
     <div className="card-rail">
-      {cards.map(c => { const inv = currentInvoice(c, items, today), used = usedLimit(c, items), pct = c.limit ? Math.min(100, (used / c.limit) * 100) : 0
+      {cards.map(c => { const inv = currentInvoice(c, items, today), used = usedLimit(c, items, today), pct = c.limit ? Math.min(100, (used / c.limit) * 100) : 0
         return <button key={c.id} className={`credit-card ${c.id === card.id ? 'on' : ''}`} style={{ '--card': c.color } as React.CSSProperties} onClick={() => { setSelected(c.id); setMonth(null) }} aria-pressed={c.id === card.id}>
           <span className="cc-top"><strong>{c.name}</strong><CreditCard size={18}/></span>
           <span className="cc-value"><small>Fatura de {monthName(inv.month)}</small><b>{money(inv.status === 'paga' ? inv.total : inv.open)}</b></span>
@@ -45,14 +45,16 @@ export default function CardsView({ onEdit, onNew, onImport }: Props) {
 
     {invoice && <section className="panel glass">
       <div className="invoice-nav"><button className="icon-button" onClick={() => move(-1)} aria-label="Fatura anterior"><ChevronLeft size={17}/></button>
-        <div><h2>Fatura de {monthName(invoice.month)} de {invoice.month.slice(0, 4)}</h2><span className={`status ${invoice.status}`}>{INVOICE_LABEL[invoice.status]}</span></div>
+        <div><h2>Fatura de {monthName(invoice.month)} de {invoice.month.slice(0, 4)}</h2><span className={`status ${invoice.status}`}>{invoice.status === 'fechada' && invoice.open <= 0 ? 'Fechada, nada a pagar' : INVOICE_LABEL[invoice.status]}</span></div>
         <button className="icon-button" onClick={() => move(1)} aria-label="Próxima fatura"><ChevronRight size={17}/></button></div>
       <div className="invoice-facts">
         <div><span>Total</span><strong>{money(invoice.total)}</strong></div>
         <div><span>Fecha</span><strong>{fmtDate(invoice.closing)}</strong></div>
         <div><span>Vence</span><strong>{fmtDate(invoice.due)}</strong>{invoice.open > 0 && daysBetween(today, invoice.due) <= 15 && <small className={invoice.status === 'vencida' ? 'negative' : 'warn'}>{dueLabel(daysBetween(today, invoice.due))}</small>}</div>
       </div>
-      {invoice.open > 0 && <button className="button primary big" onClick={() => void act(`Fatura de ${monthName(invoice.month)} paga: ${money(invoice.open)} saíram do saldo.`, payInvoice(card, invoice.month))}><CheckCircle2 size={17}/> Marcar fatura como paga ({money(invoice.open)})</button>}
+      {canClose(invoice, today) && (invoice.open > 0
+        ? <button className="button primary big" onClick={() => void act(`Fatura de ${monthName(invoice.month)} paga: ${money(invoice.open)} saíram do saldo.`, payInvoice(card, invoice.month))}><CheckCircle2 size={17}/> Marcar fatura como paga ({money(invoice.open)})</button>
+        : <button className="button primary big" onClick={() => void act(`Fatura de ${monthName(invoice.month)} encerrada${invoice.open ? `: ${money(-invoice.open)} de crédito entraram no saldo` : ''}.`, payInvoice(card, invoice.month))}><CheckCircle2 size={17}/> Encerrar fatura{invoice.open ? ` (crédito de ${money(-invoice.open)})` : ''}</button>)}
       {invoice.status === 'paga' && <button className="text-button left" onClick={() => void act('Fatura reaberta.', reopenInvoice(card, invoice.month))}><Undo2 size={13}/> Desfazer pagamento</button>}
       <div className="invoice-actions">
         <button className="button secondary" onClick={() => onNew(card.id)}><Plus size={15}/> Compra</button>

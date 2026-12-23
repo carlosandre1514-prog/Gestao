@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Image, Repeat2, SquareStack, Trash2 } from 'lucide-react'
 import type { PaymentMethod, Transaction, TransactionInput, TransactionKind } from '../types'
-import { amountStr, fmtDate, isDate, money, nowTimeLocal, parseAmount, round2, todayLocal } from '../lib/finance'
+import { amountStr, fmtDate, isDate, isScheduled, money, nowTimeLocal, parseAmount, round2, todayLocal } from '../lib/finance'
 import { categorySuggester, METHOD_LABEL } from '../lib/categories'
 import { invoiceMonthFor } from '../lib/cards'
 import { EVERY_LABEL, splitAmount } from '../lib/series'
@@ -36,7 +36,11 @@ export default function TransactionModal({ initial, defaults, repeat: startRepea
   const [method, setMethod] = useState<PaymentMethod>(base.method ?? 'debit')
   const [cardId, setCardId] = useState<string | null>(base.card_id ?? null)
   const [invoice, setInvoice] = useState<string | null>(() => { const c = cards.find(x => x.id === base.card_id); return base.invoice_month && c && base.occurred_on && invoiceMonthFor(base.occurred_on, c) !== base.invoice_month ? base.invoice_month : null })
-  const [isPaid, setPaid] = useState(base.is_paid ?? true)
+  const today = todayLocal()
+  /** Débito automático que ainda vai cair: continua agendado, a menos que a pessoa marque "Já paguei". */
+  const scheduled = !!initial && isScheduled(initial, today)
+  const [isPaid, setPaid] = useState(scheduled ? false : base.is_paid ?? date <= today)
+  const touchedPaid = useRef(false)
   const [repeat, setRepeat] = useState<Repeat['type']>(startRepeat)
   const [every, setEvery] = useState(1)
   const [auto, setAuto] = useState(false)
@@ -61,6 +65,8 @@ export default function TransactionModal({ initial, defaults, repeat: startRepea
     ? (() => { const v = mode === 'total' ? splitAmount(value, n) : Array(n).fill(value) as number[]; return v[0] !== v[n - 1] ? `1ª de ${money(v[0])} e ${n - 1} de ${money(v[n - 1])}` : `${n} de ${money(v[0])}, total ${money(round2(v[0] * n))}` })() : ''
 
   function pickMethod(m: PaymentMethod) { setMethod(m); if (m === 'credit' && !cardId) { setCardId(firstCard()); setInvoice(null) } }
+  /** Enquanto a pessoa não mexe no "Já paguei", ele acompanha a data: conta que vence amanhã ainda não foi paga. */
+  function pickDate(d: string) { setDate(d); if (!initial && base.is_paid === undefined && !touchedPaid.current && isDate(d)) setPaid(d <= today) }
   function pickKind(k: TransactionKind) { setKind(k); touchedCategory.current = false; setCategory('Outros'); if (k === 'income' && repeat === 'installments') setRepeat('once') }
 
   async function submit() {
@@ -71,7 +77,7 @@ export default function TransactionModal({ initial, defaults, repeat: startRepea
     if (installments && !(start >= 1 && start <= n)) { setError('A primeira parcela a lançar precisa estar dentro do total.'); return }
     const data: TransactionInput = {
       kind, description: description.trim() || merchant.trim(), amount: round2(value), category, occurred_on: date, occurred_time: time || null,
-      method: kind === 'income' ? 'pix' : method, is_fixed: (canRepeat ? repeat === 'monthly' : !!rule) || (!!initial?.is_fixed && canRepeat && repeat === 'once'), is_paid: card ? !!initial?.is_paid && initial.card_id === card.id : isPaid,
+      method: kind === 'income' ? 'pix' : method, is_fixed: (canRepeat ? repeat === 'monthly' : !!rule) || (!!initial?.is_fixed && canRepeat && repeat === 'once'), is_paid: card ? !!initial?.is_paid && initial.card_id === card.id : isPaid || (scheduled && !touchedPaid.current), paid_on: scheduled && isPaid ? today : null,
       merchant: merchant.trim() || null, receipt_path: base.receipt_path ?? null, receipt: base.receipt ?? null, source: base.source ?? 'manual',
       card_id: card?.id ?? null, invoice_month: card ? invoice ?? invoiceMonthFor(date, card) : null,
     }
@@ -116,7 +122,7 @@ export default function TransactionModal({ initial, defaults, repeat: startRepea
       <label>Categoria<CategorySelect kind={kind} value={category} onChange={c => { touchedCategory.current = true; setCategory(c) }}/></label>
     </div>
     <div className="form-row">
-      <label>Data<input type="date" value={date} onChange={e => setDate(e.target.value)} required/></label>
+      <label>Data<input type="date" value={date} onChange={e => pickDate(e.target.value)} required/></label>
       <label>Hora (opcional)<input type="time" value={time} onChange={e => setTime(e.target.value)}/></label>
     </div>
     {kind === 'expense' && <div><span className="field-label">Forma de pagamento</span><div className="chip-row" role="radiogroup" aria-label="Forma de pagamento">{(Object.keys(METHOD_LABEL) as PaymentMethod[]).map(m => <button type="button" key={m} role="radio" aria-checked={method === m} className={`chip ${method === m ? 'on' : ''}`} onClick={() => pickMethod(m)}>{METHOD_LABEL[m]}</button>)}</div></div>}
@@ -140,7 +146,8 @@ export default function TransactionModal({ initial, defaults, repeat: startRepea
         <p className="hint" id="from-hint">{preview || 'Compra que já estava em andamento? Mude "Começar da" para a parcela deste mês.'}</p>
       </div>}
     </div>}
-    {!card && <label className="check"><input type="checkbox" checked={isPaid} onChange={e => setPaid(e.target.checked)}/> {kind === 'income' ? 'Já recebi' : installments ? 'A primeira já foi paga' : 'Já paguei'}</label>}
+    {!card && !(canRepeat && repeat === 'monthly' && auto && date > today) && <label className="check"><input type="checkbox" checked={isPaid} onChange={e => { touchedPaid.current = true; setPaid(e.target.checked) }}/> {kind === 'income' ? 'Já recebi' : installments ? 'A primeira já foi paga' : 'Já paguei'}</label>}
+    {scheduled && !isPaid && !touchedPaid.current && <p className="hint">{kind === 'income' ? 'Entra no saldo sozinho' : 'Débito automático: sai do saldo sozinho'} em {fmtDate(date)}.</p>}
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="modal-actions sticky">{initial && <button type="button" className="button ghost danger" onClick={() => void remove()} disabled={saving}><Trash2 size={15}/> Excluir</button>}<span className="spacer"/><button type="button" className="button ghost" onClick={onClose} disabled={saving}>Cancelar</button><button className="button primary" disabled={saving}>{saving ? 'Salvando...' : 'Salvar'}</button></div>
   </Modal>

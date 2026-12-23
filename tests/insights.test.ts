@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { budgetStatus } from '../src/lib/budgets'
+import { budgetStatus, recentAverage } from '../src/lib/budgets'
 import { dueLabel, upcomingBills } from '../src/lib/due'
 import { monthInsights } from '../src/lib/insights'
 import { toCsv, toIcs } from '../src/lib/exporters'
@@ -12,6 +12,15 @@ describe('limites por categoria', () => {
     const items = [tx({ category: 'Lazer', amount: 80 }), tx({ category: 'Mercado', amount: 100.01 }), tx({ category: 'Pets', amount: 10 }), tx({ category: 'Pets', amount: 999, occurred_on: '2026-11-30' })]
     const s = budgetStatus([budget('Lazer', 100), budget('Mercado', 100), budget('Pets', 100), budget('Viagem', 50)], items, '2026-12')
     expect(s.map(b => [b.budget.category, b.state, b.left])).toEqual([['Mercado', 'estourou', -0.01], ['Lazer', 'atencao', 20], ['Pets', 'ok', 90], ['Viagem', 'ok', 50]])
+  })
+})
+
+describe('média para sugerir o limite', () => {
+  it('quem começou no mês passado não tem a média dividida por 3', () => {
+    const items = [tx({ category: 'Mercado', amount: 900, occurred_on: '2026-11-10' }), tx({ category: 'Mercado', amount: 50 })]
+    expect(recentAverage(items, 'Mercado', '2026-12')).toEqual({ value: 900, months: 1 })
+    expect(recentAverage([...items, tx({ category: 'Lazer', occurred_on: '2026-06-01' })], 'Mercado', '2026-12')).toEqual({ value: 300, months: 3 })
+    expect(recentAverage([], 'Mercado', '2026-12')).toEqual({ value: 0, months: 0 })
   })
 })
 
@@ -36,6 +45,10 @@ describe('análises automáticas', () => {
     const up = monthInsights(items, '2026-12', '2026-12-20').find(i => i.id === 'subiu')
     expect(up?.title).toMatch(/Alimentação: R\$\s150,00 acima/); expect(up?.text).toMatch(/^100%/)
   })
+  it('mês fechado compara o mês inteiro, inclusive os dias 29 a 31 dos outros meses', () => {
+    const items = ['2026-11', '2026-12', '2027-01', '2027-02'].flatMap(m => [tx({ category: 'Moradia', amount: 100, occurred_on: `${m}-05` }), tx({ category: 'Moradia', amount: 1200, occurred_on: `${m}-${m === '2027-02' ? '28' : '30'}` })])
+    expect(monthInsights(items, '2027-02', '2027-03-10').map(i => i.id)).toEqual([])
+  })
   it('projeta o fim do mês com o que já está lançado mais o ritmo', () => {
     const items = [tx({ kind: 'income', amount: 3000, occurred_on: '2026-12-05' }), tx({ amount: 1000, is_fixed: true, is_paid: false, occurred_on: '2026-12-28' }), ...daily('2026-12', 'Mercado', 100)]
     const p = monthInsights(items, '2026-12', '2026-12-20').find(i => i.id === 'projecao')! // 1000 fixa + 500 + 500/20*11 = 1775
@@ -54,6 +67,10 @@ describe('análises automáticas', () => {
 })
 
 describe('exportar', () => {
+  it('débito automático de um dia à frente sai como agendado', () => {
+    const line = (o: object) => toCsv([tx(o)], [], '2026-12-23').split('\r\n')[1].split(';')[10]
+    expect([line({ occurred_on: '2026-12-28' }), line({ occurred_on: '2026-12-20' }), line({ occurred_on: '2026-12-28', is_paid: false })]).toEqual(['Agendado', 'Pago', 'A pagar'])
+  })
   it('planilha abre certa no Excel em português e não executa fórmula', () => {
     const csv = toCsv([tx({ description: '=SOMA(A1)', merchant: 'Bar; "Zé"', amount: 1234.5, installment: { n: 2, of: 3 } })])
     expect(csv.startsWith('\uFEFFData;Hora;')).toBe(true)
@@ -65,5 +82,10 @@ describe('exportar', () => {
     expect(ics).toContain('DTSTART;VALUE=DATE:20261231'); expect(ics).toContain('RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=28,29,30,31;BYSETPOS=-1')
     expect(ics).toContain('DTSTART;VALUE=DATE:20270110'); expect(ics).toContain('TRIGGER:-PT15H')
     expect(ics.split('\r\n').every(l => new TextEncoder().encode(l).length <= 75)).toBe(true)
+  })
+  it('agenda não lembra de conta que termina neste mês e já venceu', () => {
+    expect(toIcs([rule({ day: 5, end: '2026-12' })], [], [], '2026-12-23')).not.toContain('BEGIN:VEVENT')
+    expect(toIcs([rule({ day: 28, end: '2026-12' })], [], [], '2026-12-23')).toContain('UNTIL=20261231')
+    expect(toIcs([rule({ description: 'Internet', auto_paid: true })], [], [], '2026-12-23')).toContain('SUMMARY:Débito automático: Internet')
   })
 })

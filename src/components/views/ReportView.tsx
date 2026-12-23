@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { FileSpreadsheet, Printer } from 'lucide-react'
 import type { Transaction } from '../../types'
 import { BRAND } from '../../brand'
-import { byCategory, fmtDate, fmtDay, money, totals } from '../../lib/finance'
+import { byCategory, fmtDate, fmtDay, isPending, money, todayLocal, totals } from '../../lib/finance'
 import { METHOD_LABEL } from '../../lib/categories'
 import { toCsv } from '../../lib/exporters'
 import { shareOrDownload } from '../../lib/share'
@@ -13,7 +13,7 @@ import { useFeedback } from '../ui/Feedback'
 export default function ReportView({ items, periodLabel, fileTag }: { items: Transaction[]; periodLabel: string; fileTag: string }) {
   const { profile, cards } = useFin()
   const { toast } = useFeedback()
-  const t = totals(items), exp = byCategory(items, 'expense'), inc = byCategory(items, 'income')
+  const today = todayLocal(), t = totals(items), exp = byCategory(items, 'expense'), inc = byCategory(items, 'income')
   const cardName = useMemo(() => new Map(cards.map(c => [c.id, c.name])), [cards])
   const sorted = useMemo(() => [...items].sort((a, b) => a.occurred_on.localeCompare(b.occurred_on) || (a.occurred_time ?? '').localeCompare(b.occurred_time ?? '')), [items])
   async function sheet() {
@@ -30,7 +30,7 @@ export default function ReportView({ items, periodLabel, fileTag }: { items: Tra
         <CatTable title="Receitas por categoria" rows={inc}/>
       </div>
       <div className="table-plain"><table className="data-table full"><thead><tr><th>Data</th><th>Descrição</th><th className="col-wide">Onde</th><th className="col-wide">Categoria</th><th className="col-wide">Forma</th><th className="num">Valor</th></tr></thead>
-        <tbody>{sorted.map(x => { const how = x.kind === 'income' ? 'Entrada' : cardName.get(x.card_id ?? '') ?? METHOD_LABEL[x.method]; return <tr key={x.id}><td><span className="col-wide">{fmtDate(x.occurred_on)}</span><span className="col-narrow">{fmtDay(x.occurred_on)}</span></td><td>{x.description}{x.installment ? ` (${x.installment.n}/${x.installment.of})` : x.is_fixed ? ' (fixa)' : ''}{x.is_paid || x.card_id ? '' : x.kind === 'income' ? ' (a receber)' : ' (a pagar)'}<small className="col-narrow">{[x.merchant, x.category, how].filter(Boolean).join(' · ')}</small></td><td className="col-wide">{x.merchant ?? ''}</td><td className="col-wide">{x.category}</td><td className="col-wide">{how}</td><td className={`num ${x.kind === 'income' ? 'positive' : 'negative'}`}>{x.kind === 'income' ? '+' : '−'} {money(Number(x.amount))}</td></tr> })}{!sorted.length && <tr><td colSpan={6} className="muted">Nenhum lançamento neste período.</td></tr>}</tbody>
+        <tbody>{sorted.map(x => { const how = x.kind === 'income' ? 'Entrada' : cardName.get(x.card_id ?? '') ?? METHOD_LABEL[x.method]; return <tr key={x.id}><td><span className="col-wide">{fmtDate(x.occurred_on)}</span><span className="col-narrow">{fmtDay(x.occurred_on)}</span></td><td>{x.description}{x.installment ? ` (${x.installment.n}/${x.installment.of})` : x.is_fixed ? ' (fixa)' : ''}{isPending(x, today) ? (x.is_paid ? ' (agendado)' : x.kind === 'income' ? ' (a receber)' : ' (a pagar)') : ''}<small className="col-narrow">{[x.merchant, x.category, how].filter(Boolean).join(' · ')}</small></td><td className="col-wide">{x.merchant ?? ''}</td><td className="col-wide">{x.category}</td><td className="col-wide">{how}</td><td className={`num ${x.kind === 'income' ? 'positive' : 'negative'}`}>{x.kind === 'income' ? '+' : '−'} {money(Number(x.amount))}</td></tr> })}{!sorted.length && <tr><td colSpan={6} className="muted">Nenhum lançamento neste período.</td></tr>}</tbody>
       </table></div>
     </div>
   </section>

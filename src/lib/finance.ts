@@ -16,6 +16,12 @@ export function totals(items: Transaction[]) {
 export const settledBy = (x: Transaction, day: string) => x.is_paid && (x.paid_on ?? x.occurred_on) <= day
 export const balanceAt = (opening: number, items: Transaction[], day: string) =>
   (cents(opening) + cents(totals(items.filter(x => settledBy(x, day))).balance)) / 100
+/** Saldo inicial que faz o app mostrar o mesmo que o banco hoje. */
+export const openingFor = (real: number, items: Transaction[], day: string) => (cents(real) - cents(balanceAt(0, items, day))) / 100
+/** Débito automático de um dia que ainda não chegou: está marcado como pago, mas o dinheiro só sai na data. */
+export const isScheduled = (x: Transaction, day: string) => x.is_paid && !x.card_id && !settledBy(x, day)
+/** Ainda vai sair (ou entrar) da conta: em aberto ou agendado. A compra no cartão sai pela fatura. */
+export const isPending = (x: Transaction, day: string) => !x.card_id && !settledBy(x, day)
 
 const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
 const compact = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 })
@@ -129,6 +135,16 @@ export function byCategory(items: Transaction[], kind: 'income' | 'expense') {
   }
   const total = [...map.values()].reduce((a, b) => a + b, 0)
   return [...map.entries()].map(([name, value]) => ({ name, value: value / 100, pct: total ? (value / total) * 100 : 0 })).sort((a, b) => b.value - a.value)
+}
+
+/** Onde mais se gasta. "PADARIA CENTRAL" (da foto) e "Padaria Central" (digitado) são o mesmo lugar. */
+export function byMerchant(items: Transaction[]) {
+  const map = new Map<string, { name: string; value: number; count: number }>()
+  for (const x of items) if (x.kind === 'expense') {
+    const name = (x.merchant || x.description).trim(), key = normText(name) || name, cur = map.get(key)
+    map.set(key, { name: cur?.name ?? name, value: (cur?.value ?? 0) + cents(x.amount), count: (cur?.count ?? 0) + 1 })
+  }
+  return [...map.values()].map(m => ({ ...m, value: m.value / 100 })).sort((a, b) => b.value - a.value)
 }
 
 /** Aceita "1500", "1500,50", "1.500,50", "1,500.50", "-R$ 12,00". Retorna NaN se inválido. */

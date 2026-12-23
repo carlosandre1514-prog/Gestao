@@ -1,5 +1,5 @@
 import { guessCategory, type Suggest } from './categories'
-import { parseAmount, parseDate, round2 } from './finance'
+import { normText, parseAmount, parseDate, round2 } from './finance'
 import type { RowMatch } from './dedupe'
 import type { PaymentMethod, TransactionKind } from '../types'
 
@@ -18,7 +18,9 @@ export interface ImportRow {
   ref: string | null
   /** Parcela informada na fatura ("3/10"). */
   installment?: { n: number; of: number }
-  /** Por que a linha veio desmarcada. */
+  /** Pagamento da fatura do cartão no extrato da conta. */
+  cardBill?: boolean
+  /** O que a pessoa precisa saber desta linha (por que veio desmarcada, por exemplo). */
   note?: string
   /** Lançamento que já existe no app e parece ser o mesmo. */
   match?: RowMatch
@@ -136,18 +138,38 @@ export function parseOfx(text: string): RawRow[] {
   return out
 }
 
+/** Como a pessoa controla o cartão no app: com cartão cadastrado, só lançando compras no crédito, ou não controla. */
+export type CardUse = 'cards' | 'loose' | 'none'
+const BILL_NOTE: Record<CardUse, string> = {
+  cards: 'Pagamento de fatura: as compras já contam uma a uma. Marque a fatura como paga em Cartões',
+  loose: 'Pagamento de fatura: as compras já contam uma a uma',
+  none: 'Pagamento de fatura: entra como um gasto só, porque você não lança as compras do cartão',
+}
+/** Pagamento da fatura do cartão no extrato? "Fatura Vivo" é conta de telefone, "cartório" não é cartão e compra no débito também não. */
+export function isCardBill(description: string) {
+  const s = normText(description)
+  if (/\bcompra\b|cartao (de )?deb/.test(s)) return false
+  if (/\b(pagamento|pgto|pagto|pag|fatura|fat)\b.*\bcart(ao|oes)?\b/.test(s)) return true
+  return /\b(pagamento|pgto|pagto|pag|deb|debito)\b.*\bfat(ura)?\b|\bfatura paga\b/.test(s) && guessCategory(description) === 'Outros'
+}
+/** Pagamento da fatura anterior, dentro da própria fatura. Sem o sinal de crédito, só quando o texto não deixa dúvida: "SumUp Pagamentos" é loja. */
+const isOldPayment = (description: string, credit: boolean) => {
+  const s = normText(description)
+  return credit ? /pagamento|pgto|pagto/.test(s) && !/estorno|devolu|reembolso/.test(s) : /\b(pagamento|pgto|pagto)\b.*\b(fatura|recebido|efetuado|on ?line)\b/.test(s)
+}
+
 /**
  * Extrato (conta): valor negativo = saída (despesa no débito/Pix), positivo = entrada.
  * Fatura (cartão): valor positivo = compra no crédito; negativo = estorno; o pagamento da fatura anterior vem desmarcado.
  */
-export function toImportRows(raw: RawRow[], doc: DocType, defaultCategory: string, suggest: Suggest = (t, k) => guessCategory(t.join(' '), k)): ImportRow[] {
+export function toImportRows(raw: RawRow[], doc: DocType, defaultCategory: string, suggest: Suggest = (t, k) => guessCategory(t.join(' '), k), cardUse: CardUse = 'cards'): ImportRow[] {
   // Em alguns bancos a fatura vem com as compras negativas: se quase tudo é negativo, o sinal está invertido.
   const flip = doc === 'card' && raw.length > 2 && raw.filter(r => r.amount < 0).length / raw.length > 0.7
   return raw.map((r, id) => {
     const isPix = /pix/i.test(r.description)
     if (doc === 'card') {
       const isCredit = (flip ? -r.amount : r.amount) < 0
-      const isPayment = /pagamento|pgto|pagto/i.test(r.description)
+      const isPayment = isOldPayment(r.description, isCredit)
       return {
         id, selected: !isPayment, occurred_on: r.date, description: r.description, amount: Math.abs(r.amount), ref: r.ref,
         kind: isCredit ? 'income' : 'expense', method: 'credit', installment: isCredit ? undefined : installmentIn(r.description),
@@ -156,10 +178,10 @@ export function toImportRows(raw: RawRow[], doc: DocType, defaultCategory: strin
       }
     }
     const kind: TransactionKind = r.amount < 0 ? 'expense' : 'income'
-    const isCardBill = /(pagamento|pgto|pagto|pag)\b.*\b(fatura|cart)|fatura cart/i.test(r.description)
+    const cardBill = kind === 'expense' && isCardBill(r.description)
     return {
-      id, selected: !isCardBill, occurred_on: r.date, description: r.description, amount: Math.abs(r.amount), kind, ref: r.ref,
-      method: isPix ? 'pix' : 'debit', note: isCardBill ? 'Pagamento de fatura: as compras já contam uma a uma' : undefined,
+      id, selected: !cardBill || cardUse === 'none', cardBill, occurred_on: r.date, description: r.description, amount: Math.abs(r.amount), kind, ref: r.ref,
+      method: isPix ? 'pix' : 'debit', note: cardBill ? BILL_NOTE[cardUse] : undefined,
       category: defaultCategory !== 'Automática' ? defaultCategory : suggest([r.description], kind),
     }
   })
@@ -171,7 +193,7 @@ export function decodeText(buf: ArrayBuffer) {
   return text.includes('\uFFFD') ? new TextDecoder('windows-1252').decode(buf) : text
 }
 
-export async function readStatementFile(file: File, doc: DocType, defaultCategory: string, suggest?: Suggest) {
+export async function readStatementFile(file: File, doc: DocType, defaultCategory: string, suggest?: Suggest, cardUse?: CardUse) {
   const buf = await file.arrayBuffer()
   const head = new Uint8Array(buf.slice(0, 4))
   if (head[0] === 0x25 && head[1] === 0x50) throw new Error('Este arquivo é um PDF. Baixe o extrato em OFX ou CSV no app do banco.')
@@ -180,5 +202,5 @@ export async function readStatementFile(file: File, doc: DocType, defaultCategor
   const isOfx = /\.ofx$/i.test(file.name) || /<OFX>/i.test(text)
   const raw = isOfx ? parseOfx(text) : parseCsv(text)
   if (raw.length === 0) throw new Error('Nenhum lançamento reconhecido no arquivo.')
-  return toImportRows(raw, doc, defaultCategory, suggest)
+  return toImportRows(raw, doc, defaultCategory, suggest, cardUse)
 }

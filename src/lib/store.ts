@@ -1,9 +1,10 @@
 import type { Budget, Card, Category, FinanceProfile, Goal, Recurrence, Transaction, TransactionInput, TransactionKind } from '../types'
 import { announceChange, db, forgetReceiptUrl, newId, nowIso, STORES, type DataStore } from './db'
-import { currentMonthLocal, dayIn, monthsBetween, shiftMonth, todayLocal } from './finance'
+import { currentMonthLocal, dayIn, monthsBetween, normText, round2, settledBy, shiftMonth, todayLocal } from './finance'
 import { invoiceMonthFor } from './cards'
 import { buildInstallments, missingOccurrences, occurrenceId, type InstallmentPlan } from './series'
 import { budgetId } from './budgets'
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from './categories'
 
 /** Tudo o que grava no banco passa por aqui: cada ação é uma transação só (ou grava tudo, ou nada) e pode ser desfeita. */
 
@@ -128,13 +129,17 @@ export type Repeat =
 /** one = só este · next = este e os próximos · all = todas as parcelas */
 export type Scope = 'one' | 'next' | 'all'
 
-/** Quando a pessoa marca "pago" num lançamento de data futura, o dinheiro saiu hoje. */
-function paidOn(input: { is_paid: boolean; occurred_on: string }, prev?: Transaction) {
+/** Quando a pessoa marca "pago" num lançamento de data futura, o dinheiro saiu hoje (ou no dia informado). */
+function paidOn(input: Pick<TransactionInput, 'is_paid' | 'occurred_on' | 'paid_on'>, prev?: Transaction) {
   if (!input.is_paid) return null
-  if (prev?.is_paid) return prev.paid_on ?? null
+  if (input.paid_on) return input.paid_on
   const today = todayLocal()
+  // já estava pago e a data foi corrigida para a frente: o dinheiro saiu quando saiu
+  if (prev?.is_paid) return prev.paid_on ?? (input.occurred_on > today && prev.occurred_on <= today ? prev.occurred_on : null)
   return input.occurred_on > today ? today : null
 }
+/** Já foi pago de verdade? O débito automático de um dia que ainda não chegou está marcado, mas pode mudar ou sair. */
+const isDone = (t: Transaction) => t.is_paid && (!!t.card_id || settledBy(t, todayLocal()))
 const ruleFrom = (input: TransactionInput) => ({
   kind: input.kind, description: input.description, amount: input.amount, category: input.category, method: input.method,
   merchant: input.merchant, card_id: input.card_id ?? null, day: Number(input.occurred_on.slice(8, 10)),
@@ -145,13 +150,16 @@ async function createRule(w: Writer, profileId: string, input: TransactionInput,
   // lançamento antigo: a conta passa a se repetir daqui para a frente, sem inventar os meses que já passaram
   const behind = Math.max(0, monthsBetween(month, currentMonthLocal()))
   const start = shiftMonth(month, Math.ceil(behind / every) * every)
-  await w.put('recurrences', { ...ruleFrom(input), id, profile_id: profileId, every, start, end: null, auto_paid: input.card_id ? false : repeat.auto_paid })
-  await w.put('transactions', { ...input, is_fixed: true, id: existingId ?? occurrenceId(id, month), profile_id: profileId, recurrence_id: id, recurrence_month: month })
+  const auto_paid = !input.card_id && repeat.auto_paid
+  await w.put('recurrences', { ...ruleFrom(input), id, profile_id: profileId, every, start, end: null, auto_paid })
+  // débito automático com a primeira data à frente: o dinheiro só sai no dia
+  const first = auto_paid && input.occurred_on > todayLocal() ? { ...input, is_paid: true, paid_on: null } : input
+  await w.put('transactions', { ...first, is_fixed: true, id: existingId ?? occurrenceId(id, month), profile_id: profileId, recurrence_id: id, recurrence_month: month })
 }
 
 export function createTransaction(profileId: string, input: TransactionInput, repeat: Repeat = { type: 'once' }, photo?: Blob | null) {
   return change(async w => {
-    const data = { ...input, paid_on: input.paid_on ?? paidOn(input), receipt_path: photo ? await w.photo(photo) : input.receipt_path }
+    const data = { ...input, paid_on: paidOn(input), receipt_path: photo ? await w.photo(photo) : input.receipt_path }
     if (repeat.type === 'monthly') return createRule(w, profileId, data, repeat)
     const rows = repeat.type === 'installments' ? buildInstallments(data, repeat.plan, newId()) : [data]
     for (const r of rows) await w.put('transactions', { ...r, id: newId(), profile_id: profileId })
@@ -163,27 +171,29 @@ export function updateTransaction(profileId: string, id: string, input: Transact
     const prev = await w.get('transactions', id)
     if (!prev) throw new Error('Este lançamento não existe mais.')
     const next: Transaction = { ...prev, ...input, paid_on: paidOn(input, prev), receipt_path: photo ? await w.photo(photo) : input.receipt_path }
-    if (repeat.type === 'monthly' && !prev.recurrence_id) return createRule(w, prev.profile_id ?? profileId, next, repeat, id)
+    const rule = prev.recurrence_id ? await w.get('recurrences', prev.recurrence_id) : undefined
+    if (repeat.type === 'monthly' && !rule) return createRule(w, prev.profile_id ?? profileId, next, repeat, id)
     await w.put('transactions', next)
     if (scope === 'one') return
 
-    const day = Number(next.occurred_on.slice(8, 10))
     const card = next.card_id ? await w.get('cards', next.card_id) : undefined
     const siblings = await w.mine('transactions', prev.profile_id ?? profileId)
+    // o dia só muda se a pessoa trocou o dia: a conta do dia 31 não vira 28 porque foi editada em fevereiro
+    const dayOf = (iso: string) => Number(iso.slice(8, 10)), newDay = dayOf(next.occurred_on) !== dayOf(prev.occurred_on) ? dayOf(next.occurred_on) : null
     /** Aplica a mudança aos outros lançamentos da mesma conta; os que já foram pagos só mudam de nome e categoria. */
     const apply = async (t: Transaction, month: string) => {
       const base = { ...t, description: next.description, category: next.category, merchant: next.merchant }
-      if (t.is_paid) return w.put('transactions', base)
-      const occurred_on = dayIn(month, day)
+      if (isDone(t)) return w.put('transactions', base)
+      const occurred_on = dayIn(month, newDay ?? rule?.day ?? dayOf(t.occurred_on))
       await w.put('transactions', {
         ...base, kind: next.kind, amount: next.amount, method: next.method, card_id: next.card_id ?? null, occurred_on,
+        is_paid: t.is_paid && !next.card_id, // no cartão, quem paga é a fatura
         invoice_month: card ? (t.installment && prev.invoice_month && next.invoice_month ? shiftMonth(next.invoice_month, monthsBetween(prev.invoice_month, t.invoice_month ?? prev.invoice_month)) : invoiceMonthFor(occurred_on, card)) : null,
       })
     }
     if (prev.recurrence_id) {
       const from = prev.recurrence_month ?? prev.occurred_on.slice(0, 7)
-      const rule = await w.get('recurrences', prev.recurrence_id)
-      if (rule) await w.put('recurrences', { ...rule, ...ruleFrom(next), auto_paid: next.card_id ? false : rule.auto_paid })
+      if (rule) await w.put('recurrences', { ...rule, ...ruleFrom(next), day: newDay ?? rule.day, auto_paid: next.card_id ? false : rule.auto_paid })
       for (const t of siblings) if (t.recurrence_id === prev.recurrence_id && t.id !== id && (t.recurrence_month ?? '') > from) await apply(t, t.recurrence_month!)
     } else if (prev.series_id && prev.installment) {
       for (const t of siblings) if (t.series_id === prev.series_id && t.id !== id && (scope === 'all' || t.installment!.n > prev.installment.n)) await apply(t, shiftMonth(next.occurred_on.slice(0, 7), t.installment!.n - prev.installment.n))
@@ -191,9 +201,9 @@ export function updateTransaction(profileId: string, id: string, input: Transact
   })
 }
 
-/** Encerra a conta fixa: o último lançamento é o de `lastMonth`; os seguintes ainda não pagos saem. */
+/** Encerra a conta fixa: o último lançamento é o de `lastMonth`. Os seguintes saem, menos os que já foram pagos adiantado. */
 async function endRule(w: Writer, rule: Recurrence, lastMonth: string) {
-  for (const t of await w.mine('transactions', rule.profile_id)) if (t.recurrence_id === rule.id && (t.recurrence_month ?? '') > lastMonth) await w.remove('transactions', t.id)
+  for (const t of await w.mine('transactions', rule.profile_id)) if (t.recurrence_id === rule.id && (t.recurrence_month ?? '') > lastMonth && !isDone(t)) await w.remove('transactions', t.id)
   if (lastMonth < rule.start) await w.remove('recurrences', rule.id)
   else await w.put('recurrences', { ...rule, end: lastMonth })
 }
@@ -223,7 +233,16 @@ export function setPaid(t: Transaction, paid: boolean, day = todayLocal()) {
   })
 }
 
-export interface ImportPlan { create: TransactionInput[]; settle: { id: string; day: string; ref: string | null; amount: number }[] }
+export interface ImportPlan {
+  create: TransactionInput[]
+  settle: { id: string; day: string; ref: string | null; amount: number }[]
+  /** Faturas de cartão que este extrato mostra pagas. */
+  invoices?: { card_id: string; month: string; day: string }[]
+}
+/** Paga a fatura inteira: só aqui o dinheiro das compras sai do saldo. */
+async function settleInvoice(w: Writer, profileId: string, cardId: string, month: string, day: string) {
+  for (const t of await w.mine('transactions', profileId)) if (t.card_id === cardId && t.invoice_month === month && !t.is_paid) await w.put('transactions', { ...t, is_paid: true, paid_on: day })
+}
 export function importRows(profileId: string, plan: ImportPlan) {
   return change(async w => {
     for (const r of plan.create) await w.put('transactions', { ...r, id: newId(), profile_id: profileId })
@@ -231,6 +250,7 @@ export function importRows(profileId: string, plan: ImportPlan) {
       const cur = await w.get('transactions', s.id)
       if (cur) await w.put('transactions', { ...cur, is_paid: true, paid_on: s.day, import_ref: s.ref })
     }
+    for (const f of plan.invoices ?? []) await settleInvoice(w, profileId, f.card_id, f.month, f.day)
   })
 }
 
@@ -260,10 +280,7 @@ export function deleteCard(card: Card) {
     await w.remove('cards', card.id)
   })
 }
-/** Paga a fatura inteira: só aqui o dinheiro das compras sai do saldo. */
-export function payInvoice(card: Card, month: string, day = todayLocal()) {
-  return change(async w => { for (const t of await w.mine('transactions', card.profile_id)) if (t.card_id === card.id && t.invoice_month === month && !t.is_paid) await w.put('transactions', { ...t, is_paid: true, paid_on: day }) })
-}
+export const payInvoice = (card: Card, month: string, day = todayLocal()) => change(w => settleInvoice(w, card.profile_id, card.id, month, day))
 export function reopenInvoice(card: Card, month: string) {
   return change(async w => { for (const t of await w.mine('transactions', card.profile_id)) if (t.card_id === card.id && t.invoice_month === month && t.is_paid) await w.put('transactions', { ...t, is_paid: false, paid_on: null }) })
 }
@@ -280,8 +297,10 @@ export const deleteBudget = (id: string) => change(w => w.remove('budgets', id))
 
 /* ───────────── Categorias (valem para todos os perfis) ───────────── */
 export async function saveCategory(data: { name: string; kind: TransactionKind; color: string }, id: string = newId()) {
-  const name = data.name.trim().replace(/\s+/g, ' ')
-  if (!name) throw new Error('Dê um nome para a categoria.')
+  const typed = data.name.trim().replace(/\s+/g, ' ')
+  if (!typed) throw new Error('Dê um nome para a categoria.')
+  // "alimentacao" é a Alimentação que já existe no app: assim os gastos não se dividem em duas
+  const name = (data.kind === 'expense' ? EXPENSE_CATEGORIES : INCOME_CATEGORIES).find(c => normText(c) === normText(typed)) ?? typed
   const all = await loadCategories()
   if (all.some(c => c.id !== id && c.kind === data.kind && c.name.toLowerCase() === name.toLowerCase())) throw new Error('Já existe uma categoria com esse nome.')
   const profiles = await (await db()).getAllKeys('profiles')
@@ -293,7 +312,12 @@ export async function saveCategory(data: { name: string; kind: TransactionKind; 
     for (const pid of profiles) {
       for (const t of await w.mine('transactions', pid)) if (t.kind === prev.kind && t.category === prev.name) await w.put('transactions', { ...t, category: name })
       for (const r of await w.mine('recurrences', pid)) if (r.kind === prev.kind && r.category === prev.name) await w.put('recurrences', { ...r, category: name })
-      if (prev.kind === 'expense') for (const b of await w.mine('budgets', pid)) if (b.category === prev.name) { await w.remove('budgets', b.id); await w.put('budgets', { ...b, id: budgetId(pid, name), category: name }) }
+      if (prev.kind === 'expense') for (const b of await w.mine('budgets', pid)) if (b.category === prev.name) {
+        // a outra categoria já tinha limite: os gastos se juntam, os limites também
+        const other = await w.get('budgets', budgetId(pid, name))
+        await w.remove('budgets', b.id)
+        await w.put('budgets', { ...b, id: budgetId(pid, name), category: name, amount: round2(b.amount + (other?.amount ?? 0)) })
+      }
     }
   })
   return (await (await db()).get('categories', id))!

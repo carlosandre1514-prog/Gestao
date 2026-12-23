@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addMonths, amountSearch, amountStr, balanceAt, byCategory, dayIn, dayLabel, fmtDay, inYear, isDate, last12Months, monthLabel, monthsBetween, monthsOfYear, normText, parseAmount, parseDate, shiftMonth, totals, trimStart } from '../src/lib/finance'
+import { addMonths, amountSearch, amountStr, balanceAt, byCategory, byMerchant, dayIn, dayLabel, fmtDay, inYear, isDate, isPending, isScheduled, last12Months, monthLabel, monthsBetween, monthsOfYear, normText, openingFor, parseAmount, parseDate, shiftMonth, totals, trimStart } from '../src/lib/finance'
 import { tx } from './helpers'
 
 describe('dinheiro', () => {
@@ -12,6 +12,22 @@ describe('dinheiro', () => {
     ['1500', 1500], ['1500,50', 1500.5], ['1.500,50', 1500.5], ['1,500.50', 1500.5], ['-R$ 12,00', -12], ['R$ 1.234', 1234], ['(45,90)', -45.9], ['12,00-', -12], ['0,05', 0.05], ['\u221293,15', -93.15],
   ])('lê o valor %s', (raw, n) => expect(parseAmount(raw)).toBe(n))
   it.each(['', 'abc', '12,3,4', '1.2.3,x', '--'])('recusa o valor inválido "%s"', raw => expect(parseAmount(raw)).toBeNaN())
+  it('acertar o saldo com o banco: o app passa a mostrar o mesmo valor', () => {
+    const items = [tx({ kind: 'income', amount: 1000.1 }), tx({ amount: 0.2 }), tx({ amount: 77, is_paid: false })]
+    for (const real of [2500.55, 0, -120.3]) expect(balanceAt(openingFor(real, items, '2026-12-23'), items, '2026-12-23')).toBe(real)
+  })
+  it('agendado ainda vai sair; compra no cartão sai pela fatura', () => {
+    const state = (o: object) => { const x = tx(o); return [isPending(x, '2026-12-23'), isScheduled(x, '2026-12-23')] }
+    expect(state({ occurred_on: '2026-12-20' })).toEqual([false, false])
+    expect(state({ occurred_on: '2026-12-28' })).toEqual([true, true]) // débito automático
+    expect(state({ occurred_on: '2026-12-28', paid_on: '2026-12-22' })).toEqual([false, false])
+    expect(state({ occurred_on: '2026-12-20', is_paid: false })).toEqual([true, false])
+    expect(state({ occurred_on: '2026-12-20', is_paid: false, card_id: 'c1' })).toEqual([false, false])
+  })
+  it('o mesmo lugar escrito de dois jeitos é um só', () => {
+    const m = byMerchant([tx({ merchant: 'Padaria São José', amount: 10 }), tx({ merchant: 'PADARIA SAO JOSE ', amount: 5.5 }), tx({ description: 'Uber', amount: 12 }), tx({ kind: 'income', amount: 99 }), tx({ merchant: '***', amount: 1 })])
+    expect(m).toEqual([{ name: 'Padaria São José', value: 15.5, count: 2 }, { name: 'Uber', value: 12, count: 1 }, { name: '***', value: 1, count: 1 }])
+  })
   it('saldo só conta o que já foi pago, na data em que o dinheiro saiu', () => {
     const items = [
       tx({ kind: 'income', amount: 1000, occurred_on: '2026-12-05' }),

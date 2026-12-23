@@ -80,6 +80,73 @@ describe('contas fixas no banco', () => {
   })
 })
 
+describe('dinheiro que já saiu e o que ainda vai sair', () => {
+  const monthly = (auto_paid = false) => ({ type: 'monthly', every: 1, auto_paid }) as const
+  const at = async (ym: string) => (await all()).find(t => t.occurred_on.startsWith(ym))!
+  const data = ({ id: _i, profile_id: _p, created_at: _c, updated_at: _u, ...d }: Transaction): TransactionInput => d
+  const line = async () => (await all()).sort((a, b) => a.occurred_on.localeCompare(b.occurred_on)).map(t => [t.occurred_on, t.amount])
+  const ruleId = async () => (await S.loadProfile('p1')).recurrences[0].id
+  it('encerrar a conta fixa não apaga o mês que já foi pago adiantado', async () => {
+    await S.createTransaction('p1', input({ occurred_on: '2026-12-10' }), monthly())
+    await S.setPaid(await at('2027-01'), true); await S.stopRecurrence(await ruleId())
+    expect(months(await all())).toEqual(['2026-12', '2027-01'])
+  })
+  it('débito automático: o novo valor vale para os próximos, e encerrar tira os que ainda não saíram', async () => {
+    await S.createTransaction('p1', input({ occurred_on: '2026-12-10' }), monthly(true))
+    const jan = await at('2027-01')
+    await S.updateTransaction('p1', jan.id, { ...data(jan), amount: 120 }, 'next')
+    expect(await line()).toEqual([['2026-12-10', 100], ['2027-01-10', 120], ['2027-02-10', 120], ['2027-03-10', 120]])
+    expect((await all()).every(t => t.is_paid)).toBe(true)
+    await S.stopRecurrence(await ruleId()); expect(months(await all())).toEqual(['2026-12'])
+  })
+  it('débito automático que passa para o cartão espera a fatura', async () => {
+    const c = await S.saveCard('p1', { name: 'Roxinho', color: '#7b5cd6', limit: 0, closing_day: 3, due_day: 10 })
+    await S.createTransaction('p1', input({ occurred_on: '2026-12-10' }), monthly(true))
+    const jan = await at('2027-01')
+    await S.updateTransaction('p1', jan.id, { ...data(jan), method: 'credit', card_id: c.id, invoice_month: '2027-02', is_paid: false }, 'next')
+    expect((await all()).filter(t => t.occurred_on > '2027').map(t => [t.is_paid, t.invoice_month])).toEqual([[false, '2027-04'], [false, '2027-03'], [false, '2027-02']])
+  })
+  it('débito automático com a primeira data à frente sai do saldo só no dia', async () => {
+    await S.createTransaction('p1', input({ occurred_on: '2026-12-28', is_paid: true }), monthly(true))
+    await S.createTransaction('p1', input({ description: 'Outra', occurred_on: '2026-12-29', is_paid: false }), monthly(true))
+    expect((await all()).filter(t => t.occurred_on < '2027').map(t => [t.is_paid, t.paid_on ?? null])).toEqual([[true, null], [true, null]])
+  })
+  it('conta do dia 31 continua no dia 31 quando o valor muda em fevereiro', async () => {
+    await S.createTransaction('p1', input({ occurred_on: '2026-12-31', is_paid: false }), monthly())
+    const feb = await at('2027-02'); expect(feb.occurred_on).toBe('2027-02-28')
+    await S.updateTransaction('p1', feb.id, { ...data(feb), amount: 150 }, 'next')
+    expect(await line()).toEqual([['2026-12-31', 100], ['2027-01-31', 100], ['2027-02-28', 150], ['2027-03-31', 150]])
+    vi.setSystemTime(new Date('2027-02-01T12:00:00')); expect(await line()).toContainEqual(['2027-05-31', 150])
+  })
+  it('parcela do dia 31 também, e trocar o dia vale para as próximas', async () => {
+    await S.createTransaction('p1', input({ amount: 400, occurred_on: '2026-12-31', is_paid: false }), { type: 'installments', plan: { count: 4, mode: 'total' } })
+    const feb = await at('2027-02')
+    await S.updateTransaction('p1', feb.id, { ...data(feb), amount: 90 }, 'next')
+    expect(await line()).toEqual([['2026-12-31', 100], ['2027-01-31', 100], ['2027-02-28', 90], ['2027-03-31', 90]])
+    await S.updateTransaction('p1', feb.id, { ...data(await at('2027-02')), occurred_on: '2027-02-15' }, 'next')
+    expect((await line()).slice(2)).toEqual([['2027-02-15', 90], ['2027-03-15', 90]])
+  })
+  it('já pago com a data corrigida para a frente continua pago', async () => {
+    await S.createTransaction('p1', input({ occurred_on: '2026-12-20' }))
+    const [t] = await all()
+    await S.updateTransaction('p1', t.id, { ...data(t), occurred_on: '2026-12-30' })
+    expect((await all())[0]).toMatchObject({ occurred_on: '2026-12-30', is_paid: true, paid_on: '2026-12-20' })
+  })
+  it('o extrato quita a fatura inteira, e dá para desfazer', async () => {
+    const c = await S.saveCard('p1', { name: 'Roxinho', color: '#7b5cd6', limit: 0, closing_day: 3, due_day: 10 })
+    for (const invoice_month of ['2026-12', '2026-12', '2027-01']) await S.createTransaction('p1', input({ method: 'credit', card_id: c.id, invoice_month, is_paid: false }))
+    const undo = await S.importRows('p1', { create: [], settle: [], invoices: [{ card_id: c.id, month: '2026-12', day: '2026-12-09' }] })
+    expect((await all()).map(t => [t.invoice_month, t.paid_on ?? null]).sort()).toEqual([['2026-12', '2026-12-09'], ['2026-12', '2026-12-09'], ['2027-01', null]])
+    later(); await undo(); expect((await all()).some(t => t.is_paid)).toBe(false)
+  })
+  it('foto do comprovante numa conta em aberto: vale o dia do comprovante', async () => {
+    await S.createTransaction('p1', input({ occurred_on: '2026-12-20', is_paid: false }))
+    const [t] = await all()
+    await S.updateTransaction('p1', t.id, { ...data(t), is_paid: true, paid_on: '2026-12-22' })
+    expect((await all())[0]).toMatchObject({ is_paid: true, paid_on: '2026-12-22' })
+  })
+})
+
 describe('cartão e parcelas no banco', () => {
   const newCard = () => S.saveCard('p1', { name: 'Roxinho', color: '#7b5cd6', limit: 3000, closing_day: 3, due_day: 10 })
   const buy = (card_id: string, o: Partial<TransactionInput> = {}) => input({ method: 'credit', card_id, invoice_month: '2027-01', is_paid: false, ...o })
@@ -168,6 +235,17 @@ describe('categorias, limites e perfis', () => {
     const d = await S.loadProfile(pid)
     expect(new Set(d.items.map(t => t.category))).toEqual(new Set(['Hortifruti'])); expect(d.recurrences[0].category).toBe('Hortifruti'); expect(d.budgets.map(b => b.category)).toEqual(['Hortifruti'])
     await expect(S.saveCategory({ name: 'hortifruti', kind: 'expense', color: '#fff' })).rejects.toThrow(/Já existe/)
+  })
+  it('categoria escrita sem acento é a que já existe no app', async () => {
+    expect((await S.saveCategory({ name: ' alimentacao ', kind: 'expense', color: '#0aac23' })).name).toBe('Alimentação')
+    expect((await S.saveCategory({ name: 'alimentacao', kind: 'income', color: '#0aac23' })).name).toBe('alimentacao')
+  })
+  it('juntar duas categorias que tinham limite soma os dois limites', async () => {
+    await S.createProfile('Casa', 'casa'); const pid = (await S.loadProfiles()).find(p => p.name === 'Casa')!.id
+    const c = await S.saveCategory({ name: 'Feira', kind: 'expense', color: '#0aac23' })
+    await S.saveBudget(pid, 'Feira', 200.1); await S.saveBudget(pid, 'Mercado', 800.2)
+    await S.saveCategory({ ...c, name: 'Mercado' }, c.id)
+    expect((await S.loadProfile(pid)).budgets.map(b => [b.category, b.amount])).toEqual([['Mercado', 1000.3]])
   })
   it('demonstração não entra no backup nem deixa rastro ao sair', async () => {
     await S.loadProfiles(); await S.loadDemo()

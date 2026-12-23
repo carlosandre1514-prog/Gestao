@@ -41,6 +41,10 @@ describe('contas fixas', () => {
     const mine = tx({ description: 'ALUGUEL ', is_fixed: true, occurred_on: '2026-11-07' })
     expect(missingOccurrences(rule(), [mine], new Set(), '2026-12').map(t => t.recurrence_month)).toEqual(['2026-10', '2026-12'])
   })
+  it('duas contas com o mesmo nome (a escola de dois filhos) são lançadas as duas', () => {
+    const first = missingOccurrences(rule({ description: 'Escola' }), [], new Set(), '2026-12')
+    expect(missingOccurrences(rule({ id: 'r2', description: 'Escola', day: 8 }), first, new Set(), '2026-12')).toHaveLength(3)
+  })
   it('respeita o fim, o intervalo e o débito automático', () => {
     expect(ruleMonths(rule({ end: '2026-11' }), '2027-06')).toEqual(['2026-10', '2026-11'])
     expect(ruleMonths(rule({ every: 12 }), '2028-12')).toEqual(['2026-10', '2027-10', '2028-10'])

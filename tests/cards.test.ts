@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bestBuyDay, currentInvoice, dateInInvoice, invoiceClosing, invoiceDue, invoiceMonthFor, invoiceOf, usedLimit } from '../src/lib/cards'
+import { bestBuyDay, canClose, currentInvoice, dateInInvoice, invoiceClosing, invoiceDue, invoiceMonthFor, invoiceOf, invoicePaidOn, openInvoices, usedLimit } from '../src/lib/cards'
 import { card, tx } from './helpers'
 
 describe('fatura do cartão', () => {
@@ -46,8 +46,22 @@ describe('fatura do cartão', () => {
     expect(invoiceOf(c, items, '2026-12', '2026-12-10').status).toBe('fechada')
     expect(invoiceOf(c, items, '2026-12', '2026-12-11').status).toBe('vencida')
     expect(invoiceOf(c, items, '2027-05', '2026-12-11').status).toBe('vazia')
-    expect(usedLimit(c, items)).toBe(370)
+    expect(usedLimit(c, items, '2026-12-23')).toBe(370)
+    expect(openInvoices([c], items, '2026-12-23').map(i => [i.month, i.due, i.open])).toEqual([['2026-12', '2026-12-10', 200], ['2027-01', '2027-01-10', 70], ['2027-02', '2027-02-10', 100]])
     expect(currentInvoice(c, items, '2026-12-23').month).toBe('2026-12') // a vencida aparece antes da atual
+  })
+  it('fatura só com estorno pode ser encerrada depois que fecha; com valor a pagar, sempre', () => {
+    const t = (o: object) => tx({ card_id: 'c1', method: 'credit', is_paid: false, invoice_month: '2026-12', ...o }), at = (items: ReturnType<typeof tx>[], day: string) => canClose(invoiceOf(card(), items, '2026-12', day), day)
+    const refund = [t({ kind: 'income', amount: 30 })]
+    expect([at(refund, '2026-12-02'), at(refund, '2026-12-03'), at([t({ amount: 5 })], '2026-11-20'), at([t({ is_paid: true })], '2026-12-20'), at([], '2026-12-20')]).toEqual([false, true, true, false, false])
+  })
+  it('fatura importada como paga antes do vencimento: o dinheiro já saiu', () => {
+    expect([invoicePaidOn(card(), '2026-12', '2026-12-23'), invoicePaidOn(card(), '2027-01', '2026-12-23')]).toEqual(['2026-12-10', '2026-12-23'])
+  })
+  it('assinatura dos próximos meses ainda não ocupa o limite; parcela ocupa', () => {
+    const t = (o: object) => tx({ card_id: 'c1', method: 'credit', is_paid: false, ...o })
+    const items = [t({ amount: 50, recurrence_id: 'r1', occurred_on: '2026-12-10' }), t({ amount: 50, recurrence_id: 'r1', occurred_on: '2027-01-10' }), t({ amount: 100, installment: { n: 2, of: 2 }, series_id: 's', occurred_on: '2027-01-15' })]
+    expect(usedLimit(card(), items, '2026-12-23')).toBe(150)
   })
   it('melhor dia de compra é o próximo fechamento', () => { expect(bestBuyDay(card(), '2026-12-23')).toBe('2027-01-03'); expect(bestBuyDay(card(), '2026-12-02')).toBe('2026-12-03') })
 })

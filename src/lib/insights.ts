@@ -33,8 +33,8 @@ export function monthInsights(items: Transaction[], ym: string, today: string, r
     if (income > 0 && free > 0) out.push({ id: 'pordia', tone: 'info', title: `Dá para gastar ${money(free / (days - day))} por dia`, text: `É o que sobra das receitas de ${monthName(ym)}, dividido pelos ${days - day} dias que faltam.` })
   }
 
-  // 3) Categoria que fugiu do normal, comparando até o mesmo dia dos 3 meses anteriores
-  const cut = String(day).padStart(2, '0')
+  // 3) Categoria que fugiu do normal: no mês atual, compara até o mesmo dia dos 3 anteriores; no mês fechado, os meses inteiros
+  const cut = isCurrent ? String(day).padStart(2, '0') : '31'
   const byCat = (m: string) => { const map = new Map<string, number>(); for (const x of items) if (x.kind === 'expense' && inMonth(x, m) && x.occurred_on.slice(8) <= cut) map.set(x.category, (map.get(x.category) ?? 0) + cents(x.amount)); return map }
   const past = [1, 2, 3].map(n => byCat(shiftMonth(ym, -n))).filter(m => m.size)
   if (past.length >= 2) {

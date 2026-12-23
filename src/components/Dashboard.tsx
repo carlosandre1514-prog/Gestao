@@ -1,7 +1,7 @@
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import { ArrowDownLeft, ArrowUpRight, CalendarClock, Camera, ChartNoAxesCombined, Check, CreditCard, Eye, EyeOff, FileUp, FlaskConical, Gauge, Lightbulb, Plus, Receipt, Store, Tags, Target, TrendingDown, TrendingUp, Wallet } from 'lucide-react'
 import type { Transaction } from '../types'
-import { balanceAt, byCategory, cents, inMonth, inYear, last12Months, money, monthsOfYear, plural, sum, todayLocal, totals, trimStart } from '../lib/finance'
+import { balanceAt, byCategory, byMerchant, inMonth, inYear, isPending, last12Months, money, monthsOfYear, plural, sum, todayLocal, totals, trimStart } from '../lib/finance'
 import { buildColorMap, SERIES, withColors } from '../lib/categories'
 import { budgetStatus } from '../lib/budgets'
 import { dueLabel, upcomingBills } from '../lib/due'
@@ -9,6 +9,7 @@ import { monthInsights } from '../lib/insights'
 import { useCategories } from '../lib/categoriesContext'
 import { useFin } from '../lib/financeContext'
 import { useFeedback } from './ui/Feedback'
+import BalanceModal from './BalanceModal'
 import BudgetBar from './BudgetBar'
 import Donut from './Donut'
 import TxRow from './TxRow'
@@ -43,15 +44,16 @@ export default function Dashboard(p: Props) {
   const { custom } = useCategories()
   const [tab, setTab] = useState<Section>('resumo')
   const [hidden, setHidden] = useState(() => localStorage.getItem(HIDE) === '1')
+  const [adjust, setAdjust] = useState(false)
   const today = todayLocal(), now = today.slice(0, 7), year = Number(p.period.slice(0, 4))
   const isMonth = p.mode === 'month', isNow = isMonth && p.period === now
 
   const visible = useMemo(() => p.items.filter(x => (isMonth ? inMonth(x, p.period) : inYear(x, year, now))), [p.items, p.period, isMonth, year, now])
   const sums = useMemo(() => totals(visible), [visible])
-  // compra no cartão é paga pela fatura: não é uma conta a pagar solta
-  const unpaid = useMemo(() => sum(visible.filter(x => x.kind === 'expense' && !x.is_paid && !x.card_id)), [visible])
+  // o que ainda vai sair da conta, contando o débito automático agendado; a compra no cartão sai pela fatura
+  const unpaid = useMemo(() => sum(visible.filter(x => x.kind === 'expense' && isPending(x, today))), [visible, today])
   const onCard = useMemo(() => sum(visible.filter(x => x.kind === 'expense' && !x.is_paid && x.card_id)), [visible])
-  const toReceive = useMemo(() => sum(visible.filter(x => x.kind === 'income' && !x.is_paid)), [visible])
+  const toReceive = useMemo(() => sum(visible.filter(x => x.kind === 'income' && isPending(x, today))), [visible, today])
   // o saldo e os avisos não mudam com a busca: valem para o perfil inteiro
   const accountNow = useMemo(() => balanceAt(profile?.opening_balance ?? 0, all, today), [profile?.opening_balance, all, today])
   const dues = useMemo(() => upcomingBills(all, cards, today, 10), [all, cards, today])
@@ -64,11 +66,7 @@ export default function Dashboard(p: Props) {
   const pie = (kind: 'income' | 'expense') => withColors(byCategory(visible, kind), buildColorMap(byCategory(p.items, kind).map(c => c.name), custom.filter(c => c.kind === kind)))
   const expenses = useMemo(() => pie('expense'), [visible, p.items, custom]) // eslint-disable-line react-hooks/exhaustive-deps
   const incomes = useMemo(() => pie('income'), [visible, p.items, custom]) // eslint-disable-line react-hooks/exhaustive-deps
-  const merchants = useMemo(() => {
-    const m = new Map<string, { value: number; count: number }>()
-    for (const x of visible) if (x.kind === 'expense') { const k = (x.merchant || x.description).trim(), cur = m.get(k) ?? { value: 0, count: 0 }; m.set(k, { value: cur.value + cents(x.amount), count: cur.count + 1 }) }
-    return [...m.entries()].map(([name, v]) => ({ name, value: v.value / 100, count: v.count })).sort((a, b) => b.value - a.value).slice(0, 6)
-  }, [visible])
+  const merchants = useMemo(() => byMerchant(visible).slice(0, 6), [visible])
   const recent = useMemo(() => visible.filter(x => x.occurred_on <= today || p.period > now).slice(0, p.compact ? 5 : 7), [visible, today, now, p.period, p.compact])
 
   const empty = !loading && all.length === 0
@@ -85,18 +83,20 @@ export default function Dashboard(p: Props) {
       <button className="onboard-card" onClick={p.onNew}><Plus/><strong>Lançar à mão</strong><span>Receita, despesa, conta fixa ou parcelada.</span></button>
     </div>
     <ol className="steps">
-      <li><button className="text-button" onClick={() => p.onGo('Configurações')}>Informe quanto tem na conta hoje</button> para o saldo bater com o do banco.</li>
+      <li><button className="text-button" onClick={() => setAdjust(true)}>Informe quanto tem na conta hoje</button> para o saldo bater com o do banco.</li>
       <li><button className="text-button" onClick={() => p.onGo('Contas')}>Cadastre as contas fixas</button>: aluguel, salário, internet. O app lança todo mês.</li>
       <li><button className="text-button" onClick={() => p.onGo('Cartões')}>Cadastre seu cartão</button> para acompanhar fatura e parcelas.</li>
     </ol>
     <button className="button secondary" onClick={() => void startDemo()}><FlaskConical size={15}/> Ver primeiro com dados de exemplo</button>
+    {adjust && <BalanceModal onClose={() => setAdjust(false)}/>}
   </section>
 
   return <>
+    {adjust && <BalanceModal onClose={() => setAdjust(false)}/>}
     {p.compact && <nav className="section-tabs" role="tablist" aria-label="Áreas do resumo">{SECTIONS.map(x => <button key={x.id} role="tab" aria-selected={tab === x.id} className={tab === x.id ? 'active' : ''} onClick={() => { setTab(x.id); window.scrollTo({ top: 0 }) }}>{x.label}</button>)}</nav>}
 
     {on('resumo') && <section className="stats-grid five">
-      <article className="stat-card balance-card glass"><div className="stat-icon purple"><Wallet/></div><div className="stat-content"><span>Saldo em conta agora</span><strong className={!hidden && accountNow < 0 ? 'negative' : ''}>{hidden ? '••••••' : money(accountNow)}</strong><small className="muted">Saldo inicial + o que já foi pago e recebido</small></div><button className="visibility icon-button" onClick={toggle} aria-label={hidden ? 'Mostrar saldo' : 'Ocultar saldo'}>{hidden ? <EyeOff size={16}/> : <Eye size={16}/>}</button></article>
+      <article className="stat-card balance-card glass"><div className="stat-icon purple"><Wallet/></div><div className="stat-content"><span>Saldo em conta agora</span><strong className={!hidden && accountNow < 0 ? 'negative' : ''}>{hidden ? '••••••' : money(accountNow)}</strong><button className="text-button" onClick={() => setAdjust(true)}>Acertar com o banco</button></div><button className="visibility icon-button" onClick={toggle} aria-label={hidden ? 'Mostrar saldo' : 'Ocultar saldo'}>{hidden ? <EyeOff size={16}/> : <Eye size={16}/>}</button></article>
       <article className="stat-card glass"><div className="stat-icon income"><ArrowDownLeft/></div><div className="stat-content"><span>Receitas</span><strong>{money(sums.income)}</strong><small className="muted">{toReceive > 0 ? `${money(toReceive)} a receber` : `Entradas ${when}`}</small></div></article>
       <article className="stat-card glass"><div className="stat-icon expense"><ArrowUpRight/></div><div className="stat-content"><span>Despesas</span><strong>{money(sums.expense)}</strong><small className={unpaid ? 'warn' : 'muted'}>{[unpaid > 0 && `${money(unpaid)} a pagar`, onCard > 0 && `${money(onCard)} no cartão`].filter(Boolean).join(' · ') || (sums.expense ? 'Tudo pago' : `Saídas ${when}`)}</small></div></article>
       <article className="stat-card glass"><div className="stat-icon profit">{sums.balance < 0 ? <TrendingDown/> : <TrendingUp/>}</div><div className="stat-content"><span>Resultado {isMonth ? 'do mês' : 'do ano'}</span><strong className={sums.balance < 0 ? 'negative' : ''}>{money(sums.balance)}</strong><small className={sums.balance < 0 ? 'negative' : 'positive'}>{sums.balance < 0 ? 'Saiu mais do que entrou' : sums.balance > 0 ? 'Sobrou dinheiro' : 'Empatou'}</small></div></article>

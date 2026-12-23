@@ -85,9 +85,9 @@ export function useFinance(lock?: { current: string }) {
     saveTransaction: (input: TransactionInput, id?: string, opts: { repeat?: store.Repeat; scope?: store.Scope; photo?: Blob | null } = {}) =>
       run(() => (id ? store.updateTransaction(need(), id, input, opts.scope, opts.repeat, opts.photo) : store.createTransaction(need(), input, opts.repeat, opts.photo))),
     deleteTransaction: (t: Transaction, scope?: store.Scope) => run(() => store.deleteTransaction(t, scope, { tombstones: need() !== store.DEMO_ID })),
-    setPaid: async (t: Transaction, paid: boolean, day?: string) => {
+    setPaid: async (t: Transaction, paid: boolean, day = todayLocal()) => {
       guard()
-      setData(d => ({ ...d, items: d.items.map(x => (x.id === t.id ? { ...x, is_paid: paid } : x)) })) // resposta imediata ao toque
+      setData(d => ({ ...d, items: d.items.map(x => (x.id === t.id ? { ...x, is_paid: paid, paid_on: paid && x.occurred_on !== day ? day : null } : x)) })) // resposta imediata ao toque
       return run(() => store.setPaid(t, paid, day))
     },
     importRows: (plan: store.ImportPlan) => run(() => store.importRows(need(), plan)),

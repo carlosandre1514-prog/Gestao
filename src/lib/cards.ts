@@ -45,7 +45,7 @@ export function invoiceOf(card: Card, items: Transaction[], month: string, today
   const due = invoiceDue(card, month), closing = invoiceClosing(card, month)
   const status: InvoiceStatus = list.length === 0 ? 'vazia'
     : list.every(t => t.is_paid) ? 'paga'
-    : today > due ? 'vencida'
+    : today > due && open > 0 ? 'vencida'
     : today >= closing ? 'fechada'
     : month === openInvoice(card, today) ? 'aberta' : 'futura'
   return { month, items: list, total, open, due, closing, status }
@@ -54,9 +54,19 @@ export function invoiceOf(card: Card, items: Transaction[], month: string, today
 export const invoiceMonths = (card: Card, items: Transaction[]) =>
   [...new Set(items.filter(t => t.card_id === card.id && t.invoice_month).map(t => t.invoice_month!))].sort()
 
-/** Limite comprometido: tudo o que ainda não foi pago, inclusive parcelas futuras. */
-export const usedLimit = (card: Card, items: Transaction[]) =>
-  Math.max(0, items.filter(t => t.card_id === card.id && !t.is_paid).reduce((s, t) => s + signed(t), 0) / 100)
+/** Faturas com valor a pagar, para o extrato reconhecer o pagamento delas. */
+export interface OpenInvoice { card: Card; month: string; due: string; open: number }
+export const openInvoices = (cards: Card[], items: Transaction[], today: string): OpenInvoice[] =>
+  cards.flatMap(card => invoiceMonths(card, items).map(m => invoiceOf(card, items, m, today)).filter(i => i.open > 0).map(i => ({ card, month: i.month, due: i.due, open: i.open })))
+
+/** Limite comprometido: o que ainda não foi pago, inclusive parcelas futuras. A assinatura do mês que vem ainda não foi cobrada: não ocupa limite. */
+export const usedLimit = (card: Card, items: Transaction[], today: string) =>
+  Math.max(0, items.filter(t => t.card_id === card.id && !t.is_paid && !(t.recurrence_id && t.occurred_on > today)).reduce((s, t) => s + signed(t), 0) / 100)
+
+/** Dá para encerrar? Com valor a pagar, sempre; só com estornos (crédito ou zero), depois que fecha. Sem isso ela ficaria "vencida" para sempre. */
+export const canClose = (i: Invoice, today: string) => i.status !== 'vazia' && i.status !== 'paga' && (i.open > 0 || today >= i.closing)
+/** Fatura importada como já paga: o dinheiro saiu no vencimento ou hoje, se foi paga adiantada. */
+export const invoicePaidOn = (card: Cycle, invoice: string, today: string) => { const due = invoiceDue(card, invoice); return due < today ? due : today }
 
 /** Fatura que a pessoa precisa olhar agora: a mais antiga em aberto que já fechou; senão, a atual. */
 export function currentInvoice(card: Card, items: Transaction[], today: string): Invoice {

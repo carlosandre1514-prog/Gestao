@@ -6,6 +6,7 @@ import { toCsv } from '../../lib/exporters'
 import { shareOrDownload } from '../../lib/share'
 import { useFin } from '../../lib/financeContext'
 import { useFeedback } from '../ui/Feedback'
+import BalanceModal from '../BalanceModal'
 import Modal from '../ui/Modal'
 import ProfileIcon, { IconPicker } from '../ProfileIcon'
 
@@ -18,7 +19,9 @@ export default function SettingsView({ onInstall }: { onInstall: (() => void) | 
   const [goal, setGoal] = useState('')
   const [error, setError] = useState('')
   const [licenses, setLicenses] = useState(false)
-  useEffect(() => { setName(profile?.name ?? ''); setEmoji(profile?.emoji ?? 'carteira'); setOpening(amountStr(profile?.opening_balance)); setGoal(amountStr(profile?.monthly_goal)) }, [profile?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [adjust, setAdjust] = useState(false)
+  useEffect(() => { setName(profile?.name ?? ''); setEmoji(profile?.emoji ?? 'carteira'); setGoal(amountStr(profile?.monthly_goal)) }, [profile?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setOpening(amountStr(profile?.opening_balance)), [profile?.id, profile?.opening_balance])
   if (!profile) return null
   async function save(e: FormEvent) {
     e.preventDefault(); setError('')
@@ -43,6 +46,7 @@ export default function SettingsView({ onInstall }: { onInstall: (() => void) | 
       <label>Nome<input value={name} onChange={e => setName(e.target.value)} maxLength={40}/></label>
       <div><span className="field-label">Ícone</span><IconPicker value={emoji} onChange={setEmoji}/></div>
       <label>Saldo inicial em conta (R$)<input inputMode="decimal" value={opening} onChange={e => setOpening(e.target.value)} placeholder="0,00"/><small className="muted">Quanto havia na conta antes do primeiro lançamento. Entra no "Saldo em conta agora".</small></label>
+      <button type="button" className="text-button" onClick={() => setAdjust(true)}>Não sabe esse valor? Acerte pelo saldo do banco</button>
       <label>Meta de receita do mês (R$)<input inputMode="decimal" value={goal} onChange={e => setGoal(e.target.value)} placeholder="Opcional"/></label>
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="inline-actions">{!profile.demo && profiles.filter(p => !p.demo).length > 1 && <button type="button" className="button ghost danger" onClick={() => void remove()}><Trash2 size={14}/> Excluir perfil</button>}<button className="button primary">Salvar</button></div>
@@ -56,6 +60,7 @@ export default function SettingsView({ onInstall }: { onInstall: (() => void) | 
       <div className="setting-line"><Scale size={18}/><div><strong>Licenças</strong><span>Componentes de terceiros usados no app.</span></div><button type="button" className="button secondary" onClick={() => setLicenses(true)}>Ver</button></div>
     </article>
     {licenses && <Licenses onClose={() => setLicenses(false)}/>}
+    {adjust && <BalanceModal onClose={() => setAdjust(false)}/>}
   </section>
 }
 

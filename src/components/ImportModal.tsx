@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react'
 import { CheckCircle2, Copy, FileUp, Pencil } from 'lucide-react'
 import type { PaymentMethod, TransactionInput, TransactionKind } from '../types'
-import { readStatementFile, type DocType, type ImportRow } from '../lib/importers'
+import { readStatementFile, type CardUse, type DocType, type ImportRow } from '../lib/importers'
 import { matchRows, type RowMatch } from '../lib/dedupe'
 import { categorySuggester } from '../lib/categories'
 import { useCategories } from '../lib/categoriesContext'
-import { dateInInvoice, invoiceDue, invoiceMonthFor } from '../lib/cards'
+import { dateInInvoice, invoiceDue, invoiceMonthFor, invoicePaidOn, openInvoices } from '../lib/cards'
 import { fmtDate, fmtDay, isDate, money, monthName, plural, shiftMonth, sum, todayLocal } from '../lib/finance'
 import type { ImportPlan } from '../lib/store'
 import { useFin } from '../lib/financeContext'
@@ -20,7 +20,9 @@ type RowType = 'income' | 'debit' | 'credit' | 'pix'
 const rowType = (r: ImportRow): RowType => (r.kind === 'income' ? 'income' : r.method === 'credit' ? 'credit' : r.method === 'pix' ? 'pix' : 'debit')
 const TYPES: Record<DocType, [RowType, string][]> = { bank: [['income', 'Entrada'], ['debit', 'Saída no débito'], ['pix', 'Saída por Pix'], ['credit', 'Saída no crédito']], card: [['credit', 'Compra'], ['income', 'Estorno']] }
 const fromType = (t: RowType, doc: DocType): { kind: TransactionKind; method: PaymentMethod } => (t === 'income' ? { kind: 'income', method: doc === 'card' ? 'credit' : 'pix' } : { kind: 'expense', method: t })
-const matchText = (m: RowMatch) => ({ same: 'Já importado antes', similar: `Parece com "${m.label}" de ${fmtDate(m.date)}`, settle: `Marca "${m.label}" como paga` })[m.type]
+const matchText = (m: RowMatch) => ({ same: 'Já importado antes', similar: `Parece com "${m.label}" de ${fmtDate(m.date)}`, settle: `Marca "${m.label}" como paga`, invoice: `Marca a ${m.label}, que vence em ${fmtDate(m.date)}, como paga` })[m.type]
+/** Linhas que quitam algo que já está no app, em vez de criar um lançamento. */
+const settling = (r: ImportRow) => r.match?.type === 'settle' || r.match?.type === 'invoice'
 const PAGE = 60
 
 export default function ImportModal({ cardId: startCard, onClose }: { cardId?: string; onClose: () => void }) {
@@ -46,8 +48,8 @@ export default function ImportModal({ cardId: startCard, onClose }: { cardId?: s
   const today = todayLocal()
 
   const selected = useMemo(() => rows?.filter(r => r.selected) ?? [], [rows])
-  const repeated = rows?.filter(r => r.match && r.match.type !== 'settle').length ?? 0
-  const settles = selected.filter(r => r.match?.type === 'settle').length
+  const repeated = rows?.filter(r => r.match && !settling(r)).length ?? 0
+  const settles = selected.filter(settling).length
   const upd = (id: number, patch: Partial<ImportRow>) => setRows(rs => rs!.map(r => (r.id === id ? { ...r, ...patch } : r)))
   const bulk = (patch: Partial<ImportRow>) => setRows(rs => rs!.map(r => (r.selected ? { ...r, ...patch } : r)))
 
@@ -56,34 +58,36 @@ export default function ImportModal({ cardId: startCard, onClose }: { cardId?: s
     if (!f) { setError('Escolha um arquivo CSV ou OFX.'); return }
     setBusy(true); setError('')
     try {
-      const raw = await readStatementFile(f, doc, defaultCat, categorySuggester(items))
+      const cardUse: CardUse = cards.length ? 'cards' : items.some(t => t.kind === 'expense' && t.method === 'credit') ? 'loose' : 'none'
+      const raw = await readStatementFile(f, doc, defaultCat, categorySuggester(items), cardUse)
       const last = raw.map(r => r.occurred_on).sort().pop()!, m = card ? invoiceMonthFor(last, card) : null
       setMonth(m); setPaid(!!m && !!card && invoiceDue(card, m) < today)
-      setRows(matchRows(raw, items, { cardId: card?.id, invoiceMonth: m }))
+      setRows(matchRows(raw, items, { cardId: card?.id, invoiceMonth: m, invoices: card ? [] : openInvoices(cards, items, today) }))
     } catch (e) { setError((e as Error).message) }
     setBusy(false)
   }
   /** Outra fatura: compara de novo, porque as parcelas são reconhecidas pelo mês dela. */
   function changeMonth(m: string) {
     setMonth(m); setPaid(invoiceDue(card!, m) < today)
-    setRows(rs => matchRows(rs!.map(r => ({ ...r, selected: r.match ? true : r.selected, match: undefined })), items, { cardId: card!.id, invoiceMonth: m }))
+    setRows(rs => matchRows(rs!.map(r => ({ ...r, selected: r.match ? !r.note : r.selected, match: undefined })), items, { cardId: card!.id, invoiceMonth: m }))
   }
 
   async function confirm() {
     if (selected.some(r => !isDate(r.occurred_on))) { setError('Há uma linha marcada sem data. Confira antes de importar.'); return }
     if (selected.some(r => !(r.amount > 0))) { setError('Há uma linha marcada sem valor. Confira antes de importar.'); return }
     setBusy(true); setError('')
-    const plan: ImportPlan = { create: [], settle: [] }
+    const plan: ImportPlan & { invoices: NonNullable<ImportPlan['invoices']> } = { create: [], settle: [], invoices: [] }
     for (const r of selected) {
+      if (r.match?.invoice) { plan.invoices.push({ card_id: r.match.invoice.card.id, month: r.match.invoice.month, day: r.occurred_on }); continue }
       if (r.match?.type === 'settle') { plan.settle.push({ id: r.match.id, day: r.occurred_on, ref: r.ref, amount: r.amount }); continue }
       const row: TransactionInput = {
         kind: r.kind, method: r.method, description: r.description.trim() || 'Lançamento', amount: r.amount, category: r.category, installment: r.installment ?? null,
         occurred_on: card && month && r.installment ? dateInInvoice(r.occurred_on, card, month) : r.occurred_on, occurred_time: null, is_fixed: false,
-        is_paid: card ? paid : true, paid_on: card && month && paid ? invoiceDue(card, month) : null, merchant: null, receipt_path: null, source: 'import', import_ref: r.ref, card_id: card?.id ?? null, invoice_month: card ? month : null,
+        is_paid: card ? paid : true, paid_on: card && month && paid ? invoicePaidOn(card, month, today) : null, merchant: null, receipt_path: null, source: 'import', import_ref: r.ref, card_id: card?.id ?? null, invoice_month: card ? month : null,
       }
       plan.create.push(row)
     }
-    const text = [plan.create.length && plural(plan.create.length, 'lançamento importado', 'lançamentos importados'), plan.settle.length && plural(plan.settle.length, 'conta marcada como paga', 'contas marcadas como pagas')].filter(Boolean).join(' e ')
+    const text = [plan.create.length && plural(plan.create.length, 'lançamento importado', 'lançamentos importados'), plan.settle.length && plural(plan.settle.length, 'conta marcada como paga', 'contas marcadas como pagas'), plan.invoices.length && plural(plan.invoices.length, 'fatura marcada como paga', 'faturas marcadas como pagas')].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' e $1')
     if (card) rememberCard(card.id)
     if (await act(`${text}.`, importRows(plan))) onClose(); else setBusy(false)
   }

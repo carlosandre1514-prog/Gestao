@@ -6,7 +6,7 @@ import { emptyReceipt } from '../lib/receiptScan'
 import { receiptUrl } from '../lib/db'
 import { categorySuggester, METHOD_LABEL } from '../lib/categories'
 import { invoiceMonthFor } from '../lib/cards'
-import { cents, daysBetween, fmtDate, isDate, money, normText, round2, todayLocal } from '../lib/finance'
+import { cents, daysBetween, fmtDate, isDate, isPending, money, normText, round2, todayLocal } from '../lib/finance'
 import { splitAmount } from '../lib/series'
 import { useFin } from '../lib/financeContext'
 import { CategorySelect } from './CategoryModal'
@@ -67,7 +67,7 @@ export default function ReceiptModal({ existing, shared, onClose, onEditTx }: Pr
   useEffect(() => () => { if (preview?.startsWith('blob:') && !existing) URL.revokeObjectURL(preview) }, [preview, existing])
   useEffect(() => { if (shared) void pickFile(shared); return () => job.current?.abort() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const date = isDate(r.date) ? r.date : todayLocal()
+  const today = todayLocal(), date = isDate(r.date) ? r.date : today
   const card = method === 'credit' ? cards.find(c => c.id === cardId) : undefined
   const parcels = !existing && method === 'credit' ? Math.min(48, Math.max(1, Number(count) || 1)) : 1
   const upd = (patch: Partial<DigitalReceipt>) => setR(cur => ({ ...cur, ...patch }))
@@ -86,9 +86,9 @@ export default function ReceiptModal({ existing, shared, onClose, onEditTx }: Pr
     const same = all.filter(t => t.kind === 'expense' && cents(t.amount) === cents(r.total))
     const done = same.find(t => (r.access_key && t.receipt?.access_key === r.access_key) || (t.receipt && t.occurred_on === date && ((r.time && t.occurred_time?.slice(0, 5) === r.time) || normText(t.merchant ?? '') === normText(r.merchant))))
     if (done) return { t: done, repeated: true }
-    const near = same.filter(t => !t.receipt && !t.receipt_path && Math.abs(daysBetween(t.occurred_on, date)) <= 3).sort((a, b) => Math.abs(daysBetween(a.occurred_on, date)) - Math.abs(daysBetween(b.occurred_on, date)))[0]
+    const near = same.filter(t => !t.receipt && !t.receipt_path && Math.abs(daysBetween(t.occurred_on, date)) <= (isPending(t, today) ? 7 : 3)).sort((a, b) => Math.abs(daysBetween(a.occurred_on, date)) - Math.abs(daysBetween(b.occurred_on, date)))[0]
     return near ? { t: near, repeated: false } : null
-  }, [existing, step, r.total, r.access_key, r.time, r.merchant, date, all])
+  }, [existing, step, r.total, r.access_key, r.time, r.merchant, date, all, today])
 
   async function pickFile(file: Blob | undefined) {
     if (!file) return
@@ -138,8 +138,10 @@ export default function ReceiptModal({ existing, shared, onClose, onEditTx }: Pr
     try {
       if (joinTo) {
         const { id, profile_id: _p, created_at: _c, updated_at: _u, ...cur } = joinTo
-        await saveTransaction({ ...cur, receipt, merchant: cur.merchant || receipt.merchant, occurred_time: cur.occurred_time || r.time || null, category: cur.category === 'Outros' ? category : cur.category }, id, { photo: blob })
-        toast('Comprovante guardado no lançamento que já existia.')
+        // o comprovante de uma conta em aberto é a prova do pagamento dela
+        const pays = isPending(joinTo, today), day = date > today ? today : date
+        await saveTransaction({ ...cur, ...(pays && { is_paid: true, paid_on: day === cur.occurred_on ? null : day }), receipt, merchant: cur.merchant || receipt.merchant, occurred_time: cur.occurred_time || r.time || null, category: cur.category === 'Outros' ? category : cur.category }, id, { photo: blob })
+        toast(pays ? 'Comprovante guardado e conta marcada como paga.' : 'Comprovante guardado no lançamento que já existia.')
       } else {
         const data: TransactionInput = {
           kind: 'expense', description: description.trim() || `Compra em ${receipt.merchant}`, merchant: receipt.merchant, category, method, receipt,
@@ -205,7 +207,7 @@ export default function ReceiptModal({ existing, shared, onClose, onEditTx }: Pr
       {twin && !otherOne && !joinTo && (twin.repeated
         ? <div className="inline-warn"><AlertTriangle size={15}/><span>Este comprovante parece já estar salvo: {twin.t.merchant || twin.t.description}, {fmtDate(twin.t.occurred_on)}, {money(twin.t.amount)}.</span></div>
         : <div className="inline-warn"><AlertTriangle size={15}/><div><span>Já existe um lançamento de {money(twin.t.amount)} em {fmtDate(twin.t.occurred_on)}: {twin.t.description}. É o mesmo gasto?</span><div className="inline-choices"><button type="button" className="button secondary" onClick={() => setJoinTo(twin.t)}>Sim, juntar a foto a ele</button><button type="button" className="button ghost" onClick={() => setOtherOne(true)}>Não, é outro</button></div></div></div>)}
-      {joinTo && <p className="hint"><Check size={14}/> A foto vai para o lançamento "{joinTo.description}". Nada será duplicado. <button type="button" className="text-button" onClick={() => setJoinTo(null)}>Desfazer</button></p>}
+      {joinTo && <p className="hint"><Check size={14}/> A foto vai para o lançamento "{joinTo.description}"{isPending(joinTo, today) ? ', que fica marcado como pago' : ''}. Nada será duplicado. <button type="button" className="text-button" onClick={() => setJoinTo(null)}>Desfazer</button></p>}
       {mismatch && <div className="inline-warn"><AlertTriangle size={15}/><span>Os itens somam {money(itemsSum)}{r.discount ? ` (menos ${money(r.discount)} de desconto)` : ''}, mas o total lido é {money(r.total)}. Confira em "Corrigir dados".</span></div>}
       {!existing && confidence && !isDate(r.date) && <div className="inline-warn"><AlertTriangle size={15}/><span>Não encontrei a data na foto. Vou usar a de hoje, {fmtDate(todayLocal())}. Corrija se for outra.</span></div>}
 

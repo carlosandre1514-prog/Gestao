@@ -26,6 +26,7 @@ export function buildInstallments(input: TransactionInput, plan: InstallmentPlan
     occurred_time: i === 0 ? input.occurred_time : null,
     invoice_month: input.card_id && input.invoice_month ? shiftMonth(input.invoice_month, i) : null,
     is_paid: input.card_id ? false : i === 0 ? input.is_paid : false,
+    paid_on: input.card_id || i > 0 ? null : input.paid_on ?? null,
     is_fixed: false,
     // a foto do comprovante fica só na primeira parcela
     receipt_path: i === 0 ? input.receipt_path : null,
@@ -60,12 +61,13 @@ export function ruleMonths(rule: Recurrence, upTo: string) {
 
 /**
  * Lançamentos que ainda faltam criar até o mês `upTo`. Pula o que já existe, o que a pessoa apagou
- * e os meses em que ela já tinha lançado a mesma conta fixa à mão.
+ * e os meses em que ela já tinha lançado a mesma conta à mão. Outra conta fixa com o mesmo nome
+ * (a escola de dois filhos) é outra conta: não conta como repetida.
  */
 export function missingOccurrences(rule: Recurrence, existing: Transaction[], deleted: Set<string>, upTo: string, card?: Card) {
   const ids = new Set(existing.map(t => t.id)), name = normText(rule.description)
   const same = new Set(existing
-    .filter(t => t.recurrence_id === rule.id || (t.is_fixed && t.kind === rule.kind && normText(t.description) === name))
+    .filter(t => t.recurrence_id === rule.id || (!t.recurrence_id && t.is_fixed && t.kind === rule.kind && normText(t.description) === name))
     .map(t => t.recurrence_month ?? t.occurred_on.slice(0, 7)))
   return ruleMonths(rule, upTo)
     .filter(m => !ids.has(occurrenceId(rule.id, m)) && !deleted.has(occurrenceId(rule.id, m)) && !same.has(m))

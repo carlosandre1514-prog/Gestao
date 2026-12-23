@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeText, installmentIn, parseCsv, parseOfx, readStatementFile, toImportRows } from '../src/lib/importers'
+import { decodeText, installmentIn, isCardBill, parseCsv, parseOfx, readStatementFile, toImportRows } from '../src/lib/importers'
 import { matchRows } from '../src/lib/dedupe'
 import { dateInInvoice } from '../src/lib/cards'
 import { card, tx } from './helpers'
@@ -46,6 +46,20 @@ describe('fatura do cartão', () => {
     expect(rows.map(r => [r.kind, r.selected])).toEqual([['expense', true], ['income', false], ['income', true]])
     expect(rows[1].note).toMatch(/fatura anterior/)
   })
+  it('loja com "pagamentos" no nome é compra; o pagamento da fatura sai desmarcado mesmo sem o sinal de menos', () => {
+    const rows = toImportRows(parseCsv('date,title,amount\n2026-12-01,SUMUP PAGAMENTOS LANCHE,12.50\n2026-12-02,PAGAMENTO ON LINE,-500.00\n2026-12-03,Pagamento de fatura,500.00'), 'card', 'Automática')
+    expect(rows.map(r => r.selected)).toEqual([true, false, false])
+  })
+  it('no extrato, o pagamento da fatura só fica de fora para quem lança as compras do cartão', () => {
+    const raw = parseCsv('Data;Descrição;Valor\n05/12/2026;PAGAMENTO FATURA CARTAO;-800,00')
+    expect(toImportRows(raw, 'bank', 'Automática')[0].selected).toBe(false)
+    const [r] = toImportRows(raw, 'bank', 'Automática', undefined, 'none')
+    expect(r.selected).toBe(true); expect(r.note).toMatch(/um gasto só/)
+  })
+  it.each([
+    ['Pagamento de fatura', true], ['PAGAMENTO FATURA CARTAO', true], ['PGTO FAT CARTAO C6', true], ['DEBITO AUT. FAT.CARTAO MASTERCARD', true], ['Pagto cartão crédito', true], ['PAGAMENTO FATURA CARTAO AMAZON', true],
+    ['PAGAMENTO FATURA VIVO', false], ['DEB AUT FATURA ENEL', false], ['PAGTO CARTORIO 2 OFICIO', false], ['PAG*CARTUCHOS EXPRESS', false], ['COMPRA CARTAO DEB MC 05/12 PADARIA', false], ['Pagamento com cartão de débito', false],
+  ])('pagamento da fatura do cartão no extrato: %s → %s', (text, want) => expect(isCardBill(text)).toBe(want))
   it('entende a parcela escrita de vários jeitos, sem confundir com data', () => {
     expect(['Loja - Parcela 3/10', 'LOJA X 03/10', 'LOJA (2/12)', 'PARC 1 DE 6 LOJA', 'Loja parc. 2/3'].map(installmentIn)).toEqual([{ n: 3, of: 10 }, { n: 3, of: 10 }, { n: 2, of: 12 }, { n: 1, of: 6 }, { n: 2, of: 3 }])
     expect(['UBER 24/7', 'COMPRA 12/12/2026', 'POSTO KM 101', 'LOJA 1/1', 'PIZZARIA 5/4'].map(installmentIn)).toEqual([undefined, undefined, undefined, undefined, undefined])
@@ -75,6 +89,21 @@ describe('sem duplicar', () => {
   })
   it('valor igual em data distante, ou no crédito, não é a mesma compra', () => {
     expect(matchRows(rows(), [tx({ amount: 40, occurred_on: '2026-12-20' }), tx({ amount: 93.15, method: 'credit', occurred_on: '2026-12-01' })]).every(r => r.selected)).toBe(true)
+  })
+  it('o pagamento da fatura no extrato quita a fatura certa, pelo valor exato e perto do vencimento', () => {
+    const c = card(), open = [{ card: c, month: '2026-12', due: '2026-12-10', open: 800 }, { card: c, month: '2027-01', due: '2027-01-10', open: 800 }]
+    const r = toImportRows(parseCsv('Data;Descrição;Valor\n09/12/2026;PAGAMENTO FATURA CARTAO;-800,00\n09/12/2026;PAGAMENTO FATURA CARTAO;-650,00\n09/12/2026;PIX JOAO;-800,00'), 'bank', 'Automática')
+    const [a, b, d] = matchRows(r, [], { invoices: open })
+    expect(a).toMatchObject({ selected: true, note: undefined, match: { type: 'invoice', id: 'c1:2026-12', label: 'fatura Roxinho', date: '2026-12-10' } })
+    expect([b.selected, b.match]).toEqual([false, undefined]); expect(b.note).toMatch(/em Cartões/)
+    expect([d.selected, d.match]).toEqual([true, undefined]) // valor igual sem falar em fatura não basta
+  })
+  it('compra igual em outro cartão não é a mesma compra', () => {
+    const r = toImportRows(parseCsv('date,title,amount\n2026-12-10,Netflix,55.90'), 'card', 'Automática')
+    const other = tx({ amount: 55.9, method: 'credit', card_id: 'c2', invoice_month: '2027-01', is_paid: false, occurred_on: '2026-12-10' })
+    const [m] = matchRows(r, [other], { cardId: 'c1', invoiceMonth: '2027-01' })
+    expect([m.selected, m.match]).toEqual([true, undefined])
+    expect(matchRows(r, [{ ...other, card_id: null, invoice_month: null }], { cardId: 'c1', invoiceMonth: '2027-01' })[0].match?.type).toBe('similar') // sem cartão definido: pode ser
   })
   it('usa o identificador do banco mesmo quando a descrição foi editada', () => {
     const r = toImportRows(parseCsv(BANKS['Nubank (conta)'][0]), 'bank', 'Automática')

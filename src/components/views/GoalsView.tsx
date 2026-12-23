@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
 import { Gauge, Plus, Target, Trash2 } from 'lucide-react'
 import type { Budget, Goal } from '../../types'
-import { budgetStatus } from '../../lib/budgets'
+import { budgetStatus, recentAverage } from '../../lib/budgets'
 import { useCategories } from '../../lib/categoriesContext'
-import { amountStr, currentMonthLocal, fmtDate, inMonth, money, monthName, parseAmount, round2, shiftMonth, sum } from '../../lib/finance'
+import { amountStr, currentMonthLocal, fmtDate, money, monthName, parseAmount, round2 } from '../../lib/finance'
 import { useFin } from '../../lib/financeContext'
 import { useFeedback } from '../ui/Feedback'
 import Modal from '../ui/Modal'
@@ -17,13 +17,13 @@ function BudgetModal({ budget, taken, onClose }: { budget: Budget | null; taken:
   const [category, setCategory] = useState(budget?.category ?? free[0] ?? 'Outros')
   const [amount, setAmount] = useState(amountStr(budget?.amount))
   const [error, setError] = useState('')
-  // média dos últimos 3 meses completos: um ponto de partida realista
-  const average = useMemo(() => { const now = currentMonthLocal(); return [1, 2, 3].reduce((s, n) => s + sum(items.filter(t => t.kind === 'expense' && t.category === category && inMonth(t, shiftMonth(now, -n)))), 0) / 3 }, [items, category])
+  // média dos últimos meses completos: um ponto de partida realista
+  const { value: average, months } = useMemo(() => recentAverage(items, category, currentMonthLocal()), [items, category])
   async function submit() { try { await saveBudget(category, parseAmount(amount)); onClose() } catch (e) { setError((e as Error).message) } }
   return <Modal eyebrow="LIMITE MENSAL" title={budget ? 'Editar limite' : 'Novo limite'} onClose={onClose} onSubmit={e => { e.preventDefault(); void submit() }}>
     <label>Categoria<select value={category} onChange={e => setCategory(e.target.value)} disabled={!!budget}>{free.map(c => <option key={c}>{c}</option>)}</select></label>
     <label>Gastar no máximo por mês (R$)<input autoFocus className="big-input" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0,00"/></label>
-    {average > 0 && <p className="hint">Sua média dos últimos 3 meses é {money(average)}. <button type="button" className="text-button" onClick={() => setAmount(amountStr(Math.ceil(average / 10) * 10))}>Usar {money(Math.ceil(average / 10) * 10)}</button></p>}
+    {average > 0 && <p className="hint">{months === 1 ? 'No último mês foram' : `Sua média dos últimos ${months} meses é`} {money(average)}. <button type="button" className="text-button" onClick={() => setAmount(amountStr(Math.ceil(average / 10) * 10))}>Usar {money(Math.ceil(average / 10) * 10)}</button></p>}
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="modal-actions">{budget && <button type="button" className="button ghost danger" onClick={() => void act('Limite excluído.', deleteBudget(budget)).then(ok => ok && onClose())}><Trash2 size={15}/> Excluir</button>}<span className="spacer"/><button type="button" className="button ghost" onClick={onClose}>Cancelar</button><button className="button primary">Salvar limite</button></div>
   </Modal>
