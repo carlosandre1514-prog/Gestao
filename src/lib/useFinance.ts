@@ -16,6 +16,8 @@ export function useFinance(lock?: { current: string }) {
   const [activeId, setActiveIdState] = useState<string | null>(() => localStorage.getItem(ACTIVE_KEY))
   const [data, setData] = useState<store.ProfileData>(EMPTY)
   const [categories, setCategories] = useState<Category[]>([])
+  /** Aumenta a cada vez que os dados são relidos (é o sinal para a cópia na nuvem). */
+  const [rev, setRev] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   /** Outra aba com versão antiga impede a atualização (blocked) ou esta aba ficou velha (outdated). */
@@ -29,7 +31,7 @@ export function useFinance(lock?: { current: string }) {
     const [d, c] = await Promise.all([store.loadProfile(chosen, horizon.current), store.loadCategories()])
     localStorage.setItem(ACTIVE_KEY, chosen)
     loadedOn.current = todayLocal()
-    setProfiles(list); setActiveIdState(chosen); setData(d); setCategories(c)
+    setProfiles(list); setActiveIdState(chosen); setData(d); setCategories(c); setRev(r => r + 1)
   }, [])
 
   const reload = useCallback(async () => {
@@ -69,7 +71,7 @@ export function useFinance(lock?: { current: string }) {
   async function switchProfile(id: string) { localStorage.setItem(ACTIVE_KEY, id); await refresh() }
 
   return {
-    profiles, profile: profiles.find(p => p.id === activeId) ?? null, categories, ...data,
+    profiles, profile: profiles.find(p => p.id === activeId) ?? null, categories, ...data, rev,
     loading, error, setError, tabs, reload, refresh, lookAhead, switchProfile,
     createProfile: async (name: string, emoji: string) => { guard(); await switchProfile(await store.createProfile(name, emoji)) },
     updateProfile: async (id: string, patch: Partial<Pick<FinanceProfile, 'name' | 'emoji' | 'opening_balance' | 'monthly_goal'>>) => { await run(() => store.updateProfile(id, patch)) },

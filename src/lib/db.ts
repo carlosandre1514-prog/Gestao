@@ -123,7 +123,7 @@ function b64ToBlob(dataUrl: string) {
 }
 
 type Row = { id: string; profile_id?: string | null; created_at?: string; updated_at?: string }
-interface BackupFile {
+export interface BackupFile {
   app: 'finora'; version: 1 | 2 | 3; exported_at: string
   profiles: FinanceProfile[]; transactions: Transaction[]; goals: Goal[]
   categories?: Category[]; recurrences?: Recurrence[]; cards?: Card[]; budgets?: Budget[]; deleted?: Tombstone[]
@@ -143,6 +143,12 @@ async function ownData() {
   const data = {} as Record<DataStore, Row[]>
   for (const s of STORES) data[s] = ((await d.getAll(s)) as Row[]).filter(r => !demo.has(s === 'profiles' ? r.id : r.profile_id ?? ''))
   return data
+}
+
+/** Tudo menos as fotos, sempre na mesma ordem: sem mudança nos dados, o texto sai igual. */
+export async function snapshot() {
+  const data = await ownData()
+  return { app: 'finora' as const, version: 3 as const, exported_at: '', ...data, deleted: await (await db()).getAll('deleted'), receipts: [] as BackupFile['receipts'] }
 }
 
 /** O que mudou neste aparelho desde o último backup (novos, alterados e excluídos). */
@@ -167,11 +173,9 @@ export async function changesSinceBackup() {
  * o app mescla em vez de duplicar. Com senha, o arquivo sai criptografado.
  */
 export async function exportBackup(password?: string): Promise<File> {
-  const d = await db()
-  const [data, deleted, receipts] = [await ownData(), await d.getAll('deleted'), await d.getAll('receipts')]
-  const photos: BackupFile['receipts'] = []
-  for (const r of receipts) photos.push({ id: r.id, created_at: r.created_at, data: await blobToB64(r.blob) })
-  const body = JSON.stringify({ app: 'finora', version: 3, exported_at: nowIso(), ...data, deleted, receipts: photos })
+  const receipts: BackupFile['receipts'] = []
+  for (const r of await (await db()).getAll('receipts')) receipts.push({ id: r.id, created_at: r.created_at, data: await blobToB64(r.blob) })
+  const body = JSON.stringify({ ...await snapshot(), exported_at: nowIso(), receipts })
   const stamp = new Date().toLocaleDateString('sv-SE') // AAAA-MM-DD no fuso do aparelho
   if (!password) return new File([body], `finora-backup-${stamp}.json`, { type: 'application/json' })
   return new File([await encryptBytes(new TextEncoder().encode(body), password)], `finora-backup-${stamp}-com-senha.finora`, { type: 'application/octet-stream' })
@@ -186,6 +190,9 @@ async function readBackup(file: Blob, password?: string): Promise<BackupFile> {
     if (!password) throw new PasswordNeeded()
     try { bytes = await decryptBytes(bytes, password) } catch { throw new PasswordNeeded('Senha incorreta.') }
   }
+  return parseBackup(bytes)
+}
+export function parseBackup(bytes: Uint8Array): BackupFile {
   let data: BackupFile
   try { data = JSON.parse(new TextDecoder().decode(bytes)) } catch { throw new Error('Arquivo inválido.') }
   if (data?.app !== 'finora' || !Array.isArray(data.profiles) || !Array.isArray(data.transactions)) throw new Error('Este arquivo não é um backup do Finora.')
@@ -200,8 +207,8 @@ async function readBackup(file: Blob, password?: string): Promise<BackupFile> {
  * - item igual → nada muda;
  * - item excluído (em qualquer um dos lados) depois da última alteração → continua excluído.
  */
-export async function mergeBackup(file: Blob, password?: string): Promise<MergeResult> {
-  const data = await readBackup(file, password)
+export const mergeBackup = async (file: Blob, password?: string) => mergeData(await readBackup(file, password))
+export async function mergeData(data: BackupFile): Promise<MergeResult> {
   const valid = (r: Row) => r && typeof r.id === 'string' && r.id.length > 0
   const photos = (data.receipts ?? []).filter(valid).map(r => ({ id: r.id, created_at: r.created_at, blob: b64ToBlob(r.data) }))
 

@@ -12,6 +12,7 @@ import { CategoriesProvider } from './lib/categoriesContext'
 import { useBack } from './lib/backStack'
 import { registerApp, warmUpReader } from './lib/updates'
 import { useAccess } from './lib/useAccess'
+import { useCloud } from './lib/useCloud'
 import { lockText, planNotice, planTag } from './lib/planText'
 import { changesSinceBackup, lastBackupAt } from './lib/db'
 import type { Transaction, TransactionInput } from './types'
@@ -36,6 +37,7 @@ const CategoriesView = lazy(() => import('./components/views/CategoriesView'))
 const BackupView = lazy(() => import('./components/views/BackupView'))
 const SettingsView = lazy(() => import('./components/views/SettingsView'))
 const PlanView = __SALES__ ? lazy(() => import('./components/views/PlanView')) : null
+const CloudPanel = __SALES__ ? lazy(() => import('./components/views/CloudPanel')) : null
 
 const LOGO = `${import.meta.env.BASE_URL}favicon-64.png`
 
@@ -80,6 +82,7 @@ export default function App() {
   const lock = useRef('')
   const fin = useFinance(lock)
   const plan = useAccess(fin.items, !!fin.profile?.demo)
+  const cloud = useCloud(plan, fin.rev, fin.refresh)
   lock.current = __SALES__ && plan.locked ? lockText(plan.access) : ''
   const { toast } = useFeedback()
   const isMobile = useIsMobile()
@@ -248,8 +251,8 @@ export default function App() {
         {active === 'Comprovantes' && <ReceiptsView items={visible} onEdit={openTx} onReceipt={openReceipt}/>}
         {active === 'Relatórios' && <ReportView items={visible} periodLabel={periodLabel} fileTag={mode === 'month' ? period : String(year)}/>}
         {active === 'Categorias' && <CategoriesView/>}
-        {active === 'Backup' && <BackupView/>}
-        {PlanView && active === 'Assinatura' && <PlanView plan={plan}/>}
+        {active === 'Backup' && <BackupView cloud={CloudPanel && <CloudPanel cloud={cloud} plan={plan} onPlans={() => go('Assinatura')}/>}/>}
+        {PlanView && active === 'Assinatura' && <PlanView plan={plan} cloud={cloud}/>}
         {active === 'Configurações' && <SettingsView onInstall={install}/>}
       </Suspense></ErrorBoundary>
     </main>
@@ -270,7 +273,7 @@ export default function App() {
           <button onClick={() => { setMoreOpen(false); openReceipt() }}><span><Camera size={20}/></span>Foto do comprovante</button>
         </div>
         <div className="sheet-list">
-          {MORE.map(id => { const { icon: Icon, nav } = PAGES[id]; return <button key={id} className={active === id ? 'on' : ''} onClick={() => go(id)}><Icon size={19}/><span>{id === 'Backup' ? 'Fazer backup dos dados' : nav}</span>{id === 'Backup' && pending && <em>{pending}</em>}{id === 'Assinatura' && tag && <em>{tag}</em>}<ChevronRight size={16}/></button> })}
+          {MORE.map(id => { const { icon: Icon, nav } = PAGES[id]; return <button key={id} className={active === id ? 'on' : ''} onClick={() => go(id)}><Icon size={19}/><span>{id === 'Backup' ? 'Fazer backup dos dados' : nav}</span>{id === 'Backup' && (cloud.on ? cloud.error && <em>conferir</em> : pending && <em>{pending}</em>)}{id === 'Assinatura' && tag && <em>{tag}</em>}<ChevronRight size={16}/></button> })}
           {install && <button onClick={install}><Smartphone size={19}/><span>Instalar no celular</span><ChevronRight size={16}/></button>}
           {own.length > 0 && fin.profile.demo && <button onClick={() => { setMoreOpen(false); void fin.leaveDemo() }}><FlaskConical size={19}/><span>Sair do exemplo</span><ChevronRight size={16}/></button>}
         </div>

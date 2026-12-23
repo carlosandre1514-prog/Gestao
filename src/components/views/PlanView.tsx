@@ -5,14 +5,15 @@ import * as account from '../../lib/account'
 import { fmtDate, money, plural } from '../../lib/finance'
 import { statusText } from '../../lib/planText'
 import { markPaying, type Plan } from '../../lib/useAccess'
+import type { Cloud } from '../../lib/useCloud'
 import { useFeedback } from '../ui/Feedback'
 import Modal from '../ui/Modal'
 
 const page = (name: string) => `${import.meta.env.BASE_URL}${name}/`
-const INCLUDED = ['Lançamentos, fotos e perfis sem limite', 'Leitura de comprovante no próprio aparelho', 'Cartões, faturas, parcelas e contas fixas', 'Limites, metas, relatório e planilha', 'Celular e computador']
+const INCLUDED = ['Lançamentos, fotos e perfis sem limite', 'Leitura de comprovante no próprio aparelho', 'Cartões, faturas, parcelas e contas fixas', 'Limites, metas, relatório e planilha', 'Cópia automática e criptografada na nuvem', 'Os mesmos dados no celular e no computador']
 
 /* Teste grátis, planos e conta. Só existe quando as vendas estão ligadas. */
-export default function PlanView({ plan }: { plan: Plan }) {
+export default function PlanView({ plan, cloud }: { plan: Plan; cloud: Cloud }) {
   const { access, email, payment, check, adopt, refreshEmail } = plan
   const { ask, toast } = useFeedback()
   const [login, setLogin] = useState<{ plan: PlanId; method: PayMethod } | 'enter' | null>(null)
@@ -56,8 +57,12 @@ export default function PlanView({ plan }: { plan: Plan }) {
     if (choice) await run('cancel', async () => { await adopt((await account.cancelPlan(choice === 'refund')).license); toast(choice === 'refund' ? 'Devolução pedida. No cartão, pode levar até a próxima fatura.' : `Pronto: não renova mais. Uso liberado até ${until}.`) })
   }
   async function remove() {
-    if (await ask({ title: 'Excluir a sua conta?', body: 'Apaga seu e-mail e a assinatura do servidor, sem devolução do período já pago. Os lançamentos continuam só neste aparelho.', choices: [{ id: 'ok', label: 'Excluir minha conta', tone: 'danger' }] }))
-      await run('remove', async () => { await account.deleteAccount(); await adopt(null); toast('Conta excluída.') })
+    if (await ask({ title: 'Excluir a sua conta?', body: 'Apaga do servidor o seu e-mail, a assinatura e a cópia na nuvem, sem devolução do período já pago. Os lançamentos continuam neste aparelho.', choices: [{ id: 'ok', label: 'Excluir minha conta', tone: 'danger' }] }))
+      await run('remove', async () => { await account.deleteAccount(); cloud.reread(); await adopt(null); toast('Conta excluída.') })
+  }
+  async function leave() {
+    if (cloud.on && !await ask({ title: 'Sair da conta?', body: <>A cópia na nuvem desliga neste aparelho. Para ligar de novo, você vai precisar do código <b className="code">{cloud.code}</b>.</>, choices: [{ id: 'ok', label: 'Já guardei, pode sair', tone: 'danger' }] })) return
+    account.leave(); cloud.reread(); await adopt(null)
   }
   const canRefund = !!license && license.plan in PLANS && Date.now() - Date.parse(license.since) <= REFUND_DAYS * 86400_000
 
@@ -95,18 +100,18 @@ export default function PlanView({ plan }: { plan: Plan }) {
     <article className="panel glass settings-form plan-account">
       <h2>Sua conta</h2>
       {email ? <>
-        <div className="setting-line"><UserRound size={18}/><div><strong>{email}</strong><span>A conta guarda só o e-mail e o plano. Seus lançamentos ficam neste aparelho.</span></div></div>
+        <div className="setting-line"><UserRound size={18}/><div><strong>{email}</strong><span>{cloud.on ? 'A conta guarda o e-mail, o plano e a cópia criptografada dos seus dados.' : 'A conta guarda só o e-mail e o plano. Seus lançamentos ficam neste aparelho.'}</span></div></div>
         <div className="inline-actions">
           <button type="button" className="button secondary" disabled={!!busy} onClick={() => void run('check', async () => { const l = await check(); toast(l ? 'Situação atualizada.' : 'Nenhum pagamento encontrado nesta conta.') })}><RefreshCw size={15}/> {busy === 'check' ? 'Conferindo…' : 'Conferir assinatura'}</button>
           {license && access.state !== 'ended' && (license.renews || canRefund) && <button type="button" className="button ghost" disabled={!!busy} onClick={() => void cancel()}>{busy === 'cancel' ? 'Cancelando…' : 'Cancelar assinatura'}</button>}
-          <button type="button" className="button ghost" disabled={!!busy} onClick={() => { account.leave(); void adopt(null) }}><LogOut size={15}/> Sair</button>
+          <button type="button" className="button ghost" disabled={!!busy} onClick={() => void leave()}><LogOut size={15}/> Sair</button>
           <button type="button" className="button ghost danger" disabled={!!busy} onClick={() => void remove()}><Trash2 size={15}/> Excluir conta</button>
         </div>
       </> : <div className="setting-line"><UserRound size={18}/><div><strong>Já é assinante?</strong><span>Entre com o e-mail usado na compra. Vale para outro celular ou para o computador.</span></div><button type="button" className="button secondary" onClick={() => setLogin('enter')}>Entrar</button></div>}
     </article>
 
     {login && <Login buying={login !== 'enter'} onClose={() => setLogin(null)} onDone={async () => {
-      const next = login; setLogin(null); refreshEmail()
+      const next = login; setLogin(null); refreshEmail(); cloud.reread()
       if (next !== 'enter') return buy(next.plan, next.method)
       const l = await run('check', check)
       if (l !== undefined) toast(l ? 'Tudo certo: assinatura encontrada.' : 'Conta aberta. Não há assinatura neste e-mail.')

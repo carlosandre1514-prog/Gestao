@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Download, GitMerge, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { changesSinceBackup, exportBackup, lastBackupAt, markBackupDone, mergeBackup, nowIso, PasswordNeeded, storageInfo, type MergeResult } from '../../lib/db'
 import { plural } from '../../lib/finance'
@@ -9,8 +9,8 @@ import Modal from '../ui/Modal'
 
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} MB`
 
-/* Backup de tudo, num arquivo só (fica no menu "Mais"). */
-export default function BackupView() {
+/* Backup de tudo, num arquivo só (fica no menu "Mais"). `cloud` é o painel da cópia automática, quando ela existe. */
+export default function BackupView({ cloud }: { cloud?: ReactNode }) {
   const { refresh: refreshApp } = useFin()
   const [info, setInfo] = useState<{ persisted: boolean; usage: number; quota: number } | null>(null)
   const [changes, setChanges] = useState<Awaited<ReturnType<typeof changesSinceBackup>> | null>(null)
@@ -46,6 +46,7 @@ export default function BackupView() {
   const pending = changes ? changes.created + changes.updated + changes.removed : 0
 
   return <section className="backup-grid">
+    {cloud}
     <article className="panel glass backup-main">
       <h2>Backup de todos os dados</h2>
       <p className="muted">Inclui <b>tudo</b>: perfis, lançamentos, contas fixas, cartões, limites, metas, categorias, comprovantes e fotos.</p>

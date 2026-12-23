@@ -1,5 +1,5 @@
 -- Assinaturas do app.
--- O servidor NÃO guarda nenhum lançamento, saldo ou foto do cliente: só a conta (e-mail), o plano e os pagamentos do plano.
+-- O servidor não vê nenhum lançamento, saldo ou foto do cliente: só a conta (e-mail), o plano e os pagamentos do plano.
 -- Ninguém acessa estas tabelas direto pela internet: só as funções do servidor, com a chave secreta.
 
 -- Cada ida para a tela de pagamento. É o que liga um pagamento à conta certa.

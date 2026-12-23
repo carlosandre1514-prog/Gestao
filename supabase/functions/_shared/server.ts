@@ -71,7 +71,15 @@ export function createServer(read: (name: string) => string | undefined, deps: {
       if (!u?.id || !u.email) throw new Refuse(401, 'Sua sessão terminou. Entre de novo com o seu e-mail.')
       return { id: u.id, email: u.email }
     },
-    deleteUser: (id: string) => supabase(`/auth/v1/admin/users/${id}`, { method: 'DELETE' }),
+    /** Apaga a conta e, antes, a cópia na nuvem: o servidor de contas recusa apagar quem ainda tem arquivos. */
+    async deleteUser(id: string) {
+      for (const folder of ['dados', 'fotos']) for (;;) {
+        const files = await supabase<{ name: string; id: string | null }[]>('/storage/v1/object/list/copias', { method: 'POST', body: { prefix: `${id}/${folder}`, limit: 500, offset: 0 } })
+        if (!files.length) break
+        await supabase('/storage/v1/object/copias', { method: 'DELETE', body: { prefixes: files.map(f => `${id}/${folder}/${f.name}`) } })
+      }
+      await supabase(`/auth/v1/admin/users/${id}`, { method: 'DELETE' })
+    },
     select: <T>(table: string, query: string) => supabase<T[]>(`/rest/v1/${table}?${query}`),
     insert: (table: string, row: unknown) => supabase(`/rest/v1/${table}`, { method: 'POST', body: row, headers: { Prefer: 'return=minimal' } }),
     update: (table: string, query: string, patch: unknown) => supabase(`/rest/v1/${table}?${query}`, { method: 'PATCH', body: patch, headers: { Prefer: 'return=minimal' } }),
