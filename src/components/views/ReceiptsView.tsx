@@ -22,7 +22,7 @@ export default function ReceiptsView({ items, onEdit, onReceipt }: { items: Tran
   }, [shown.map(t => t.id).join()]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return <section className="panel glass">
-    <div className="panel-heading spaced"><div><div><h2>Histórico de comprovantes</h2><p>{plural(list.length, 'comprovante', 'comprovantes')} · {money(sum(list))} no período</p></div></div><button className="button primary" onClick={onReceipt}><Camera size={16}/> Enviar comprovante</button></div>
+    <div className="panel-heading spaced"><div><div><h2>Histórico de comprovantes</h2><p>{plural(list.length, 'comprovante', 'comprovantes')} · {money(sum(list))} no período</p></div></div><button className="button primary" onClick={onReceipt}><Camera size={16}/> <span>Enviar<span className="col-wide"> comprovante</span></span></button></div>
     {list.length === 0 ? <div className="empty-state compact"><Camera size={28}/><strong>Nenhum comprovante neste período</strong><span>Tire foto da nota fiscal ou do comprovante: o app lê cada informação e monta um comprovante digital que fica guardado aqui.</span></div> :
       <div className="receipt-shelf">{shown.map(t => <button key={t.id} className="shelf-item" onClick={() => onEdit(t)} aria-label={`Abrir comprovante de ${t.merchant ?? t.description}, ${money(t.amount)}`}>
         {t.receipt ? <DigitalReceiptView r={t.receipt} compact/> : <div className="receipt-img">{urls[t.id] ? <img src={urls[t.id]} alt="" loading="lazy"/> : <Camera/>}</div>}

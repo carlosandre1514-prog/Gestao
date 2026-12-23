@@ -1,9 +1,9 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useState } from 'react'
 import { Gauge, Plus, Target, Trash2 } from 'lucide-react'
 import type { Budget, Goal } from '../../types'
 import { budgetStatus } from '../../lib/budgets'
 import { useCategories } from '../../lib/categoriesContext'
-import { amountStr, currentMonthLocal, fmtDate, inMonth, money, monthName, parseAmount, shiftMonth, sum } from '../../lib/finance'
+import { amountStr, currentMonthLocal, fmtDate, inMonth, money, monthName, parseAmount, round2, shiftMonth, sum } from '../../lib/finance'
 import { useFin } from '../../lib/financeContext'
 import { useFeedback } from '../ui/Feedback'
 import Modal from '../ui/Modal'
@@ -38,11 +38,11 @@ export default function GoalsView() {
   const month = currentMonthLocal()
   const status = useMemo(() => budgetStatus(budgets, items, month), [budgets, items, month])
 
-  async function addDeposit(g: Goal, e: FormEvent) {
-    e.preventDefault()
-    const v = parseAmount(deposit[g.id] ?? '')
-    if (!Number.isFinite(v) || v === 0) return
-    try { await saveGoal({ name: g.name, target: g.target, saved: Math.max(0, Number(g.saved) + v), deadline: g.deadline }, g.id); setDeposit(d => ({ ...d, [g.id]: '' })); toast(v > 0 ? `${money(v)} guardados em ${g.name}.` : `${money(-v)} retirados de ${g.name}.`) } catch (err) { toast({ text: (err as Error).message, tone: 'error' }) }
+  async function move(g: Goal, sign: 1 | -1) {
+    const v = Math.abs(parseAmount(deposit[g.id] ?? ''))
+    if (!(v > 0)) { toast({ text: 'Digite o valor primeiro.', tone: 'error' }); return }
+    if (sign < 0 && v > Number(g.saved)) { toast({ text: `Só há ${money(Number(g.saved))} guardados em ${g.name}.`, tone: 'error' }); return }
+    try { await saveGoal({ name: g.name, target: g.target, saved: round2(Number(g.saved) + sign * v), deadline: g.deadline }, g.id); setDeposit(d => ({ ...d, [g.id]: '' })); toast(sign > 0 ? `${money(v)} guardados em ${g.name}.` : `${money(v)} retirados de ${g.name}.`) } catch (err) { toast({ text: (err as Error).message, tone: 'error' }) }
   }
   /** Quanto guardar por mês para chegar lá no prazo. */
   const perMonth = (g: Goal) => { if (!g.deadline || g.saved >= g.target) return null; const [y, m] = month.split('-').map(Number), [dy, dm] = g.deadline.split('-').map(Number); const n = (dy - y) * 12 + dm - m; return n > 0 ? (g.target - g.saved) / n : null }
@@ -66,7 +66,7 @@ export default function GoalsView() {
           <div className="goal-values"><b>{money(Number(g.saved))}</b><span>de {money(Number(g.target))}</span></div>
           <div className="progress" role="progressbar" aria-label={g.name} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${pct}%` }}/></div>
           <small className="muted">{pct >= 100 ? 'Meta alcançada' : `${pct.toFixed(0)}%`}{g.deadline ? ` · até ${fmtDate(g.deadline)}` : ''}{need ? ` · guarde ${money(need)} por mês` : ''}</small>
-          <form className="goal-deposit" onSubmit={e => void addDeposit(g, e)}><input inputMode="decimal" placeholder="Guardar R$ (use - para retirar)" aria-label={`Guardar em ${g.name}`} value={deposit[g.id] ?? ''} onChange={e => setDeposit(d => ({ ...d, [g.id]: e.target.value }))}/><button className="button secondary">Guardar</button></form>
+          <form className="goal-deposit" onSubmit={e => { e.preventDefault(); void move(g, 1) }}><input inputMode="decimal" placeholder="R$" aria-label={`Valor para guardar ou retirar de ${g.name}`} value={deposit[g.id] ?? ''} onChange={e => setDeposit(d => ({ ...d, [g.id]: e.target.value }))}/><button className="button secondary">Guardar</button><button type="button" className="button ghost" onClick={() => void move(g, -1)}>Retirar</button></form>
           <button className="text-button danger" onClick={() => void act(`Meta ${g.name} excluída.`, deleteGoal(g))}><Trash2 size={12}/> Excluir</button>
         </article>
       })}</div>

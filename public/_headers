@@ -1,0 +1,16 @@
+# Regras de segurança e de cache para hospedagens que leem este arquivo (Cloudflare Pages, Netlify).
+# No GitHub Pages ele é ignorado; as regras principais também estão na própria página.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(self), geolocation=(), microphone=(), payment=()
+  Strict-Transport-Security: max-age=31536000
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/ocr/*
+  Cache-Control: public, max-age=2592000
+/sw.js
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache

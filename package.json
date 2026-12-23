@@ -1,13 +1,15 @@
 {
   "name": "finora",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "license": "UNLICENSED",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "check": "tsc -b",
     "test": "vitest run",
     "build": "tsc -b && vite build",
+    "smoke": "node scripts/smoke.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

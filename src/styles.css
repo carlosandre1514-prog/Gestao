@@ -321,6 +321,8 @@ input[type=checkbox]:disabled{opacity:.6}
 .tx-card:last-child{border-bottom:0}
 .tx-card .transaction-row{flex:1;min-width:0;border-bottom:0}
 .tx-card.pending .transaction-info span{color:var(--amber)}
+.on-card{display:inline-grid;place-items:center;color:#a48bc9}
+.on-card.done{color:var(--green)}
 .tx-check{display:grid;place-items:center;width:36px;height:52px;flex:none}
 .table-scroll{overflow:auto;max-height:62vh;border:1px solid var(--line);border-radius:12px;scrollbar-width:thin}
 .table-plain{overflow-x:auto}
@@ -389,6 +391,8 @@ input[type=checkbox]:disabled{opacity:.6}
 .goal-values span{font-size:13px;color:var(--muted)}
 .goal-card-item small{font-size:12.5px}
 .goal-deposit{display:flex;gap:7px}
+.goal-deposit input{flex:1 1 70px}
+.goal-deposit .button{flex:none}
 .goal-card-item>.text-button{justify-self:start}
 /* categorias */
 .cat-block{display:grid;gap:13px}
@@ -677,7 +681,8 @@ input[type=checkbox]:disabled{opacity:.6}
   .pay{width:44px;padding:0}
   .pay span{display:none}
   .col-wide{display:none}
-  .col-narrow{display:block;font-size:12.5px;color:var(--muted)}
+  .col-narrow{display:block}
+  small.col-narrow{font-size:12.5px;color:var(--muted)}
   .report .data-table :is(th,td):first-child{padding-left:2px}
   .report .data-table :is(th,td):last-child{padding-right:2px}
   .notice.demo{flex-wrap:nowrap;padding:6px 14px}

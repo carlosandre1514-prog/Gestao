@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from 'react'
-import { Camera, Pin, Plus, Repeat2 } from 'lucide-react'
+import { Camera, CreditCard, Pin, Plus, Repeat2 } from 'lucide-react'
 import type { Transaction } from '../types'
 import { dayLabel, fmtDate, money, plural, sum, todayLocal } from '../lib/finance'
 import { METHOD_LABEL } from '../lib/categories'
@@ -33,13 +33,13 @@ export default function TransactionsView({ items, periodLabel, onEdit, onNew, co
   const toggle = (t: Transaction) => void act(t.is_paid ? `${t.description}: voltou para ${t.kind === 'income' ? 'a receber' : 'a pagar'}.` : `${t.description}: ${t.kind === 'income' ? 'recebido' : 'pago'}.`, setPaid(t, !t.is_paid))
   /** Compra no cartão é paga junto com a fatura, na tela Cartões. */
   const box = (t: Transaction) => t.card_id
-    ? <input type="checkbox" checked={t.is_paid} disabled title="É paga junto com a fatura" aria-label={`${t.description}: paga junto com a fatura`}/>
+    ? <span className={`on-card ${t.is_paid ? 'done' : ''}`} role="img" title={t.is_paid ? 'Fatura paga' : 'É paga junto com a fatura'} aria-label={t.is_paid ? 'Fatura paga' : 'É paga junto com a fatura'}><CreditCard size={17}/></span>
     : <input type="checkbox" checked={t.is_paid} onChange={() => toggle(t)} aria-label={`${t.description}: ${t.kind === 'income' ? 'recebido' : 'pago'}`}/>
 
   const table = (rows: Transaction[], what: string, byDay = false) => rows.length === 0 ? <p className="table-empty">Nenhum lançamento {what}.</p> : <>
     {compact ? <div className="tx-cards">{rows.slice(0, limit).map((t, i) => <Fragment key={t.id}>
       {byDay && t.occurred_on !== rows[i - 1]?.occurred_on && <h4 className="day-title">{dayLabel(t.occurred_on, today)}</h4>}
-      <div className={`tx-card ${t.is_paid || t.card_id ? '' : 'pending'}`}><label className="tx-check">{box(t)}</label><TxRow t={t} onClick={onEdit} noDate={byDay}/></div>
+      <div className={`tx-card ${t.is_paid || t.card_id ? '' : 'pending'}`}>{t.card_id ? <span className="tx-check">{box(t)}</span> : <label className="tx-check">{box(t)}</label>}<TxRow t={t} onClick={onEdit} noDate={byDay}/></div>
     </Fragment>)}</div>
       : <div className="table-scroll"><table className="data-table">
         <thead><tr><th>{tab === 'income' ? 'Recebido' : 'Pago'}</th><th>Data</th><th>Descrição</th><th>Onde</th><th>Categoria</th><th>Forma</th><th className="num">Valor</th></tr></thead>

@@ -33,6 +33,18 @@ const manifest = JSON.stringify({
   share_target: { action: './compartilhar', method: 'POST', enctype: 'multipart/form-data', params: { files: [{ name: 'foto', accept: ['image/*'] }] } },
 }, null, 2)
 
+/** Avisos de licença dos componentes que vão dentro do app (exigência das próprias licenças). */
+function licenses() {
+  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')) as { packages: Record<string, { dev?: boolean; version?: string; license?: string }> }
+  const blocks = Object.entries(lock.packages).filter(([p, i]) => p.startsWith('node_modules/') && !i.dev && existsSync(p)).map(([p, i]) => {
+    const pkg = JSON.parse(readFileSync(join(p, 'package.json'), 'utf8')) as { homepage?: string; author?: string | { name?: string } }
+    const file = readdirSync(p).find(f => /^(licen[cs]e|copying|notice)/i.test(f) && statSync(join(p, f)).isFile())
+    const author = typeof pkg.author === 'string' ? pkg.author : pkg.author?.name
+    return `${p.replace(/^.*node_modules\//, '')} ${i.version} (${i.license ?? 'ver texto'})\n${pkg.homepage ?? ''}\n\n${file ? readFileSync(join(p, file), 'utf8').trim() : `Licença ${i.license}. ${author ? `Autor: ${author}.` : ''}`}`
+  })
+  return `Este app usa os componentes de código aberto abaixo. Cada um pertence aos seus autores e segue a própria licença.\n\n${blocks.join(`\n\n${'-'.repeat(60)}\n\n`)}\n`
+}
+
 const listDir = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).flatMap(f => { const p = join(dir, f); return statSync(p).isDirectory() ? listDir(p) : [p] }) : [])
 
 /** Regras de segurança: o app só carrega arquivos dele mesmo e só conversa com ele mesmo (e com o servidor de assinaturas, se houver). */
@@ -51,6 +63,7 @@ function offlineApp(base: string, api: string): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const path = (req.url ?? '').split('?')[0].slice(base.length)
+        if (path === 'licencas.txt') { res.setHeader('Content-Type', 'text/plain; charset=utf-8'); return res.end(licenses()) }
         if (path === 'manifest.webmanifest') { res.setHeader('Content-Type', 'application/manifest+json'); return res.end(manifest) }
         const hit = OCR_FILES.find(([p]) => p === path)
         if (!hit) return next()
@@ -65,12 +78,14 @@ function offlineApp(base: string, api: string): Plugin {
         const hash = createHash('sha256'), ocr = createHash('sha256')
         for (const [path, src] of OCR_FILES) { const source = readFileSync(src); ocr.update(source); this.emitFile({ type: 'asset', fileName: path, source }) }
         this.emitFile({ type: 'asset', fileName: 'manifest.webmanifest', source: manifest })
+        this.emitFile({ type: 'asset', fileName: 'licencas.txt', source: licenses() }) // só baixa quando a pessoa abre
         // a versão depende do CONTEÚDO: trocar só o ícone também atualiza o app de quem já instalou
         const files = ['index.html', 'manifest.webmanifest']
         hash.update(manifest)
         for (const p of listDir('public')) { const f = relative('public', p); if (/^(boot\.js|icon-(192|512|maskable-512)\.png|favicon-\d+\.png|apple-touch-icon\.png)$/.test(f)) { files.push(f); hash.update(readFileSync(p)) } }
         for (const [f, item] of Object.entries(bundle)) {
-          if (f.endsWith('.map') || f.endsWith('.woff') || f === 'sw.js') continue // .woff é só para navegador antigo
+          // .woff é só para navegador antigo; o leitor de fotos (13 MB) e as licenças baixam só quando são usados
+          if (f.endsWith('.map') || f.endsWith('.woff') || f === 'sw.js' || f === 'licencas.txt' || f.startsWith('ocr/')) continue
           if (!files.includes(f) && !f.endsWith('.html')) files.push(f)
           hash.update(f).update(item.type === 'chunk' ? item.code : item.source)
         }
