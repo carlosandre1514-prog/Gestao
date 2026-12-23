@@ -39,8 +39,8 @@ export function CompareChart({ data, narrow }: { data: MonthPoint[]; narrow?: bo
 
 export function DonutChart({ data }: { data: Slice[] }) {
   const total = data.reduce((s, d) => s + d.value, 0)
-  return <ResponsiveContainer width="100%" height="100%"><PieChart>
-    <Pie data={data} dataKey="value" nameKey="name" innerRadius="64%" outerRadius="92%" paddingAngle={data.length > 1 ? 1.5 : 0} stroke="#151020" strokeWidth={2} isAnimationActive={false}>{data.map(d => <Cell key={d.name} fill={d.color}/>)}</Pie>
+  return <ResponsiveContainer width="100%" height="100%"><PieChart accessibilityLayer={false}>
+    <Pie rootTabIndex={-1} data={data} dataKey="value" nameKey="name" innerRadius="64%" outerRadius="92%" paddingAngle={data.length > 1 ? 1.5 : 0} stroke="#151020" strokeWidth={2} isAnimationActive={false}>{data.map(d => <Cell key={d.name} fill={d.color}/>)}</Pie>
     <Tooltip contentStyle={tooltipStyle} itemStyle={{ color: '#f5f0ff' }} formatter={(v, n) => [`${money(Number(v))} (${((Number(v) / total) * 100).toFixed(0)}%)`, n]}/>
   </PieChart></ResponsiveContainer>
 }

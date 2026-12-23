@@ -209,7 +209,7 @@ export default function ReceiptModal({ existing, shared, onClose, onEditTx }: Pr
       {mismatch && <div className="inline-warn"><AlertTriangle size={15}/><span>Os itens somam {money(itemsSum)}{r.discount ? ` (menos ${money(r.discount)} de desconto)` : ''}, mas o total lido é {money(r.total)}. Confira em "Corrigir dados".</span></div>}
       {!existing && confidence && !isDate(r.date) && <div className="inline-warn"><AlertTriangle size={15}/><span>Não encontrei a data na foto. Vou usar a de hoje, {fmtDate(todayLocal())}. Corrija se for outra.</span></div>}
 
-      {tab === 'digital' && <div className="paper-stage"><DigitalReceiptView r={{ ...r, payment_method: method }} createdAt={existing?.created_at}/></div>}
+      {tab === 'digital' && <div className="paper-stage" tabIndex={0} role="region" aria-label="Papel do comprovante"><DigitalReceiptView r={{ ...r, payment_method: method }} createdAt={existing?.created_at}/></div>}
       {tab === 'photo' && preview && <img src={preview} alt="Foto original do comprovante" className="receipt-preview tall"/>}
 
       {tab === 'edit' && <div className="receipt-fields">

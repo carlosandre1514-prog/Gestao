@@ -6,9 +6,9 @@ export function registerApp(onUpdate: () => void) {
     sessionStorage.setItem('finora.reloaded', '1'); e.preventDefault(); location.reload()
   })
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
-  const hadVersion = !!navigator.serviceWorker.controller
-  let told = false
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadVersion && !told) { told = true; onUpdate() } })
+  // a primeira troca é a própria instalação; as seguintes são versões novas
+  let installed = !!navigator.serviceWorker.controller
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (installed) onUpdate(); installed = true })
   const start = async () => {
     try {
       const reg = await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { updateViaCache: 'none' })

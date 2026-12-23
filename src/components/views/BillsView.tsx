@@ -60,7 +60,7 @@ export default function BillsView({ onEdit, onNewFixed, onCards }: Props) {
             <span className="due-icon" aria-hidden="true">{d.card ? <CreditCard size={16}/> : <CalendarClock size={16}/>}</span>
             <span className="due-text"><strong>{d.title}</strong><small>{dueLabel(d.days)} · {fmtDay(d.date, d.date)}</small></span><b>{money(d.amount)}</b>
           </button>
-          <button className="button secondary pay" aria-label={`Marcar ${d.title} como paga`} onClick={() => void act(`${d.title}: marcada como paga.`, d.tx ? setPaid(d.tx, true) : payInvoice(d.card!, d.invoice!.month))}><Check size={16}/> <span>Paguei</span></button>
+          <button className="button secondary pay" aria-label={`Paguei ${d.title}`} onClick={() => void act(`${d.title}: marcada como paga.`, d.tx ? setPaid(d.tx, true) : payInvoice(d.card!, d.invoice!.month))}><Check size={16}/> <span>Paguei</span></button>
         </li>)}</ul>}
     </article>
 
