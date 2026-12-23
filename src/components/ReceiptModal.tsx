@@ -236,7 +236,7 @@ export default function ReceiptModal({ existing, shared, onClose, onEditTx }: Pr
           <label>Troco (R$)<NumInput value={r.change} onChange={v => upd({ change: v, amount_paid: round2(r.total + v) })}/></label>
         </div>
         <details className="raw-text"><summary>Dados do estabelecimento e do documento</summary><div className="receipt-fields">
-          <div className="form-row"><label>Razão social<input value={r.legal_name} onChange={e => upd({ legal_name: e.target.value })}/></label><label>CNPJ<input value={r.cnpj} inputMode="numeric" onChange={e => upd({ cnpj: e.target.value })}/></label></div>
+          <div className="form-row"><label>Razão social<input value={r.legal_name} onChange={e => upd({ legal_name: e.target.value })}/></label><label>CNPJ<input value={r.cnpj} autoCapitalize="characters" onChange={e => upd({ cnpj: e.target.value })}/></label></div>
           <div className="form-row"><label>Endereço<input value={r.address} onChange={e => upd({ address: e.target.value })}/></label><label>Nº do documento<input value={r.doc_number} onChange={e => upd({ doc_number: e.target.value })}/></label></div>
           <label>Detalhe do pagamento<input value={r.payment_detail} onChange={e => upd({ payment_detail: e.target.value })} placeholder="Ex.: Visa final 1234"/></label>
         </div></details>

@@ -1,4 +1,5 @@
 import { addDays, cents, isDate, parseAmount, parseDate, round2, todayLocal } from './finance'
+import { maskCnpj, mod11, validCnpj } from './cnpj'
 import type { DigitalReceipt, ReceiptItem } from '../types'
 
 /**
@@ -17,7 +18,8 @@ const trimJunk = (s: string) => clean(s).replace(/^[^\p{L}\d]+|[^\p{L}\d.)]+$/gu
 const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
 
 const RE = {
-  cnpj: /\b(\d{2}[.\s]?\d{3}[.\s]?\d{3}\s?[/|]\s?\d{4}\s?-?\s?\d{2})\b/,
+  /** Só números (aceita espaço no lugar de ponto) ou o formato novo, com letras. */
+  cnpj: /\b(\d{2}[.\s]?\d{3}[.\s]?\d{3}\s?[/|]\s?\d{4}\s?-?\s?\d{2}|[A-Z\d]{2}\.[A-Z\d]{3}\.[A-Z\d]{3}\/[A-Z\d]{4}-\d{2})\b/,
   address: /\b(RUA|R\.|AV\.?|AVENIDA|ROD\.?|RODOVIA|ESTRADA|PRACA|ALAMEDA|TRAV\.?|TRAVESSA|QUADRA|QD|SETOR|LOTE)\b/,
   headerNoise: /CNPJ|CPF|\bI\.?E\.?\b|INSCR|\bIM\b|TELEFONE|\bTEL\b|FONE|CEP|SITE|WWW|HTTP|\.COM/,
   docTitle: /(DOCUMENTO AUXILIAR|NFC-?E|NOTA FISCAL|CUPOM FISCAL|EXTRATO.*CF-?E|COMPROVANTE|RECIBO)/,
@@ -141,17 +143,12 @@ function findDate(text: string, today: string) {
   return ''
 }
 
-/** Dígito verificador da chave de acesso da nota (evita usar uma chave lida errado). */
-export function validKey(key: string) {
-  if (!/^\d{44}$/.test(key)) return false
-  let sum = 0
-  for (let i = 42, w = 2; i >= 0; i--, w = w === 9 ? 2 : w + 1) sum += Number(key[i]) * w
-  const r = sum % 11
-  return Number(key[43]) === (r < 2 ? 0 : 11 - r)
-}
+/** Chave de acesso da nota: 44 posições; só o CNPJ de quem vendeu, no meio, pode ter letras. */
+const KEY = /\d{6}[A-Z\d]{12}\d{26}/
+/** Dígito verificador da chave (evita usar uma chave lida errado). */
+export const validKey = (key: string) => key.length === 44 && KEY.test(key) && Number(key[43]) === mod11(key.slice(0, 43))
 /** Chave de acesso dentro do QR Code da nota fiscal. */
-export const keyFromQr = (qr: string) => qr.match(/(?:chNFe=|[?&]p=|CFe)?(\d{44})/)?.[1] ?? ''
-const maskCnpj = (d: string) => d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')
+export const keyFromQr = (qr: string) => qr.match(KEY)?.[0] ?? ''
 
 export function parseDigitalReceipt(text: string, opts: { today?: string; qr?: string } = {}): DigitalReceipt {
   const today = opts.today ?? todayLocal()
@@ -172,11 +169,13 @@ export function parseDigitalReceipt(text: string, opts: { today?: string; qr?: s
       acc += only
     }
     if (acc.length === 44) access_key = acc
+    // loja com CNPJ de letras: junta as linhas e fica só com uma chave que confere
+    if (!access_key) { const all = lines.slice(keyAt, keyAt + 6).map(l => l.p).join('').split('ACESSO').pop()!.replace(/[^\dA-Z]/g, ''); access_key = [...all.matchAll(new RegExp(`(?=(${KEY.source}))`, 'g'))].map(m => m[1]).find(validKey) ?? '' }
   }
   const trusted = validKey(access_key)
 
-  const cnpjRead = upper.match(RE.cnpj)?.[1]?.replace(/\D/g, '') ?? ''
-  const cnpj = trusted ? maskCnpj(access_key.slice(6, 20)) : cnpjRead.length === 14 ? maskCnpj(cnpjRead) : ''
+  const cnpjRead = trusted ? access_key.slice(6, 20) : upper.match(RE.cnpj)?.[1] ?? ''
+  const cnpj = validCnpj(cnpjRead) ? maskCnpj(cnpjRead) : '' // melhor sem CNPJ do que com um lido errado
 
   const doc_type = /NFC-?E|NOTA FISCAL DE CONSUMIDOR|DOCUMENTO AUXILIAR/.test(upper) || (trusted && access_key.slice(20, 22) === '65') ? 'NFC-e: Nota Fiscal de Consumidor Eletrônica'
     : /CF-?E\b|\bSAT\b/.test(upper) ? 'CF-e SAT: Cupom Fiscal Eletrônico'

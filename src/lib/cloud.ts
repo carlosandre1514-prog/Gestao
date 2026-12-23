@@ -27,21 +27,21 @@ export const showCode = (code: string) => cleanCode(code).match(/.{1,4}/g)?.join
 export const isCode = (raw: string) => { const c = cleanCode(raw); return c.length === 20 && [...c].every(l => LETTERS.includes(l)) }
 export class WrongCode extends Error { constructor() { super('Este código não abre a cópia desta conta. Confira e tente de novo.'); this.name = 'WrongCode' } }
 
-const MAGIC = new TextEncoder().encode('FINORA-NUVEM1\n'), utf8 = new TextEncoder()
+const utf8 = (t: string) => new TextEncoder().encode(t), magic = () => utf8('FINORA-NUVEM1\n')
 const join = (...parts: Uint8Array[]) => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { out.set(p, at); at += p.length } return out }
 export async function cloudKey(code: string, uid: string) {
-  const base = await crypto.subtle.importKey('raw', utf8.encode(cleanCode(code)), 'HKDF', false, ['deriveKey'])
-  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: utf8.encode('finora-nuvem'), info: utf8.encode(uid) }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+  const base = await crypto.subtle.importKey('raw', utf8(cleanCode(code)), 'HKDF', false, ['deriveKey'])
+  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: utf8('finora-nuvem'), info: utf8(uid) }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
 }
 /** O nome do arquivo entra na conferência: ninguém consegue trocar um arquivo por outro sem o app perceber. */
 export async function seal(key: CryptoKey, name: string, data: Uint8Array) {
-  const iv = crypto.getRandomValues(new Uint8Array(12))
-  return join(MAGIC, iv, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: join(MAGIC, utf8.encode(name)) }, key, data)))
+  const iv = crypto.getRandomValues(new Uint8Array(12)), mark = magic()
+  return join(mark, iv, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: join(mark, utf8(name)) }, key, data)))
 }
 export async function unseal(key: CryptoKey, name: string, file: Uint8Array) {
-  if (file.length < MAGIC.length + 28 || !MAGIC.every((v, i) => file[i] === v)) throw new Error('A cópia na nuvem foi feita por outra versão do app. Atualize o app e tente de novo.')
-  const at = MAGIC.length
-  try { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: file.slice(at, at + 12), additionalData: join(MAGIC, utf8.encode(name)) }, key, file.slice(at + 12))) } catch { throw new WrongCode() }
+  const mark = magic(), at = mark.length
+  if (file.length < at + 28 || !mark.every((v, i) => file[i] === v)) throw new Error('A cópia na nuvem foi feita por outra versão do app. Atualize o app e tente de novo.')
+  try { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: file.slice(at, at + 12), additionalData: join(mark, utf8(name)) }, key, file.slice(at + 12))) } catch { throw new WrongCode() }
 }
 /** Os dados viram menos de um quinto do tamanho antes de sair do aparelho. O primeiro byte diz se foram compactados. */
 async function squeeze(data: Uint8Array, stream: CompressionStream | DecompressionStream) { return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(stream)).arrayBuffer()) }
@@ -101,7 +101,7 @@ async function work(push: boolean, progress: (done: number, total: number) => vo
   }
   // 2) envia a situação deste aparelho, se mudou
   if (push) {
-    const data = utf8.encode(JSON.stringify(await snapshot())), sum = await digest(data)
+    const data = utf8(JSON.stringify(await snapshot())), sum = await digest(data)
     if (sum !== s.sent || !files.some(f => f.name === own)) { await put(`dados/${own}`, await seal(key, `dados/${own}`, await pack(data))); s.sent = sum; save() }
     // aparelhos parados há 3 meses: tudo deles já está no nosso arquivo
     const stale = files.filter(f => f.name !== own && s.seen[f.name] === f.updated_at && Date.now() - Date.parse(f.updated_at) > 90 * DAY)
@@ -116,7 +116,7 @@ async function work(push: boolean, progress: (done: number, total: number) => vo
   for (const id of up) {
     progress(res.photos, up.length + down.length)
     const r = await d.get('receipts', id)
-    if (r) await put(`fotos/${id}.bin`, await seal(key, `fotos/${id}`, join(utf8.encode(`${r.blob.type || 'image/jpeg'}\n`), new Uint8Array(await r.blob.arrayBuffer()))))
+    if (r) await put(`fotos/${id}.bin`, await seal(key, `fotos/${id}`, join(utf8(`${r.blob.type || 'image/jpeg'}\n`), new Uint8Array(await r.blob.arrayBuffer()))))
     res.photos++
   }
   for (const id of down) {

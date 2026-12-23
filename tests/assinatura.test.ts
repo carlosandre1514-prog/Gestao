@@ -1,5 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { accessAt, isLocked, localDay, readLicense } from '../src/lib/license'
+import { money } from '../src/lib/finance'
+import { planNotice, statusText } from '../src/lib/planText'
 import { accessEnd, signLicense, type License } from '../supabase/functions/_shared/license'
 import { PLANS, TRIAL_DAYS } from '../supabase/functions/_shared/plans'
 import { createServer } from '../supabase/functions/_shared/server'
@@ -43,7 +45,7 @@ describe('assinar', () => {
     const { chk } = await buy(ana, 'anual', 'pix')
     expect(b.provider.checkouts.get(chk)).toMatchObject({ billingTypes: ['PIX'], chargeTypes: ['DETACHED'] })
     expect(b.provider.checkouts.get(chk)).not.toHaveProperty('subscription')
-    expect(await lic()).toMatchObject({ plan: 'anual', until: plusMonths(today, 12), renews: false })
+    expect(await lic()).toMatchObject({ plan: 'anual', price: PLANS.anual.price, until: plusMonths(today, 12), renews: false })
   })
   it('tocar duas vezes devolve o mesmo link; depois de pago, não', async () => {
     const [x, y] = [await b.ask(ana, 'assinar', { plan: 'mensal', method: 'card' }), await b.ask(ana, 'assinar', { plan: 'mensal', method: 'card' })]
@@ -80,6 +82,12 @@ describe('avisos de pagamento', () => {
     const { chk } = await buy(), due = plusMonths(today, 1)
     await b.notify('PAYMENT_CONFIRMED', { payment: b.pay(chk, { due }) })
     expect((await lic())!.until).toBe(plusMonths(due, 1))
+  })
+  it('quem já assina continua no preço dele; se a cobrança mudar de valor, o app acompanha', async () => {
+    const { chk } = await buy(), due = plusMonths(today, 1); expect((await lic())!.price).toBe(PLANS.mensal.price)
+    await b.pg.exec(`update public.subscriptions set price = 24.9`); expect((await lic())!.price).toBe(24.9)
+    await b.notify('PAYMENT_CONFIRMED', { payment: { ...b.pay(chk, { due }), value: 34.9 } })
+    expect(await lic()).toMatchObject({ price: 34.9, until: plusMonths(due, 1) })
   })
   it('renovação chega pela assinatura quando o aviso não traz o checkout', async () => {
     const { chk } = await buy(), due = plusMonths(today, 1), { checkoutSession: _, ...payment } = b.pay(chk, { due })
@@ -234,6 +242,21 @@ describe('quem pode o quê', () => {
     expect((await conta(new Request('https://x.test'), b.server)).status).toBe(405)
     expect((await b.ask(ana, 'apagar-tudo')).status).toBe(400)
   })
+  it('registro de acesso: data, hora e IP por 6 meses, sem e-mail, mesmo depois de excluir a conta', async () => {
+    const id = b.users.get(ana)!.id, log = async () => (await b.pg.query<{ action: string; ip: string; at: Date }>('select * from public.access_log where user_id = $1 order by id', [id])).rows
+    await b.ask(ana, 'situacao'); await b.ask('inventada', 'situacao')
+    expect(await log()).toMatchObject([{ action: 'situacao', ip: '203.0.113.7, 10.0.0.1' }])
+    await b.pg.query(`insert into public.access_log (user_id, action, ip, at) values ($1, 'velho', '1.1.1.1', now() - interval '6 months 1 day'), ($1, 'no prazo', '1.1.1.1', now() - interval '5 months')`, [id])
+    await b.ask(ana, 'excluir')
+    const rows = await log()
+    expect(rows.map(r => r.action).sort()).toEqual(['excluir', 'no prazo', 'situacao'])
+    expect(JSON.stringify(rows)).not.toContain('@')
+    for (const role of ['anon', 'authenticated', 'service_role']) await expect(b.as(role, 'select * from public.access_log')).rejects.toThrow(/permission denied/)
+  })
+  it('se o registro de acesso falhar, a pessoa continua atendida', async () => {
+    await b.pg.exec('alter table public.access_log rename to guardada')
+    try { expect((await b.ask(ana, 'situacao')).status).toBe(200) } finally { await b.pg.exec('alter table public.guardada rename to access_log') }
+  })
   it('servidor sem configuração não sobe pela metade', () => {
     expect(() => createServer(k => ({ ...b.env, ASAAS_WEBHOOK_TOKEN: '' })[k])).toThrow('ASAAS_WEBHOOK_TOKEN')
   })
@@ -241,10 +264,10 @@ describe('quem pode o quê', () => {
 
 describe('no aparelho', () => {
   const at = (iso: string) => new Date(`${iso}T12:00:00-03:00`)
-  const make = (until: string, exp = accessEnd(until), over: Partial<License> = {}): License => ({ sub: '1', email: 'a@b.co', plan: 'mensal', until, renews: true, since: '2027-01-01T00:00:00Z', pay_url: null, iat: 0, exp, ...over })
+  const make = (until: string, exp = accessEnd(until), over: Partial<License> = {}): License => ({ sub: '1', email: 'a@b.co', plan: 'mensal', price: 29.9, until, renews: true, since: '2027-01-01T00:00:00Z', pay_url: null, iat: 0, exp, ...over })
 
   it('comprovante alterado, trocado ou de outra chave não vale', async () => {
-    const data = { sub: '1', email: 'a@b.co', plan: 'mensal', until: '2027-02-10', renews: true, since: '2027-01-10T00:00:00Z', pay_url: null }
+    const data = { sub: '1', email: 'a@b.co', plan: 'mensal', price: 29.9, until: '2027-02-10', renews: true, since: '2027-01-10T00:00:00Z', pay_url: null }
     const token = await signLicense(data, b.env.LICENSE_PRIVATE_KEY, at('2027-01-10')), [h, , s] = token.split('.')
     expect(await readLicense(token, b.publicKey)).toMatchObject(data)
     const forged = Buffer.from(JSON.stringify({ ...data, until: '2099-01-01', exp: 9e9 })).toString('base64url')
@@ -276,6 +299,13 @@ describe('no aparelho', () => {
   it('quem já usava antes do lançamento ganha o teste inteiro; relógio atrasado não estica o prazo', () => {
     expect(accessAt(at('2027-03-05'), null, '2026-06-01T10:00:00Z', '2027-03-01')).toMatchObject({ state: 'trial', ends: '2027-03-15', left: 10 })
     expect(accessAt(at('2026-01-01'), null, '2027-01-10T10:00:00Z')).toMatchObject({ left: TRIAL_DAYS })
+  })
+  it('renovação de um ano inteiro é avisada uma semana antes, com o preço que a pessoa paga', () => {
+    const yearly = (until: string, over = {}) => accessAt(at('2027-01-10'), make(until, undefined, { plan: 'anual', price: 249, ...over }), null)
+    expect(planNotice(yearly('2027-01-17'), true)!.text).toBe(`Seu plano anual renova em 7 dias, por ${money(249)}.`)
+    expect(planNotice(yearly('2027-01-10'), true)!.text).toContain('renova hoje')
+    for (const quiet of [planNotice(yearly('2027-01-18'), true), planNotice(yearly('2027-01-17'), false), planNotice(yearly('2027-01-17', { plan: 'mensal' }), true)]) expect(quiet).toBeNull()
+    expect(statusText(yearly('2027-01-17')).text).toBe(`Renova em 17/01/2027, por ${money(249)}.`)
   })
   it('desistiu dentro do teste: volta para os dias de teste que restavam', () => {
     expect(accessAt(at('2027-01-12'), null, '2027-01-10T10:00:00Z')).toMatchObject({ state: 'trial', left: 12 })

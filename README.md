@@ -1,27 +1,52 @@
-# Finora — gestão financeira pessoal (100% no aparelho)
+# Finora
 
-App de controle de gastos que roda no navegador do celular e se instala na tela inicial. **Todos os dados ficam salvos só no aparelho** (banco interno IndexedDB) — lançamentos, metas e fotos dos comprovantes. Não há conta, servidor nem nuvem, e o app funciona sem internet.
+App de controle de gastos para o celular e o computador. Abre no navegador, instala na tela inicial e funciona sem internet. Os lançamentos, as fotos e os saldos ficam guardados no próprio aparelho.
 
 ## O que ele faz
-- **Foto do comprovante → comprovante digital.** Tire a foto da nota fiscal, cupom, comprovante da maquininha ou do Pix, confira a foto e toque em *Analisar*. O app lê tudo — estabelecimento, razão social, CNPJ, endereço, cada item (quantidade, preço unitário e total), subtotal, desconto, total, forma de pagamento, troco, data, hora, número e chave de acesso — e monta um **comprovante digital** com visual de papel, que fica no histórico junto com o gasto e a foto original. Tudo pode ser corrigido antes de salvar. A leitura (OCR) acontece no próprio celular.
-- **Importação de extrato e fatura** (CSV ou OFX de qualquer banco), com tela de revisão e edição em massa.
-- **Dashboard**: saldo em conta, receitas, despesas (com valor a pagar), lucro, meta do mês e gráficos.
-- **Movimentações** em abas (Entradas, Débito/Pix, Crédito), com **fixas** e **variáveis** e marcação de pago.
-- **Perfis** (Pessoal, Empresa…), **Metas**, **Relatório / PDF do mês**.
-- **Backup e restauração**: gera um arquivo com tudo (inclusive fotos) para guardar onde quiser, e restaura em outro aparelho se trocar de celular.
 
-## Como instalar no celular
-1. Abra o endereço do app (GitHub Pages) no navegador do celular.
-2. **Android (Chrome):** toque em **Instalar app** no topo, ou ⋮ → *Instalar app*.
-   **iPhone (Safari):** Compartilhar → *Adicionar à Tela de Início*.
-3. Pronto: ele abre como um aplicativo e funciona offline. Depois de instalado, o sistema protege os dados contra limpeza automática (veja em **Configurações → Seus dados**).
+- **Foto do comprovante.** Fotografe o cupom, a nota, o papel da maquininha ou o comprovante do Pix. O app lê loja, CNPJ, endereço, itens, descontos, total, forma de pagamento, data e hora, e monta um comprovante digital com cara de papel. Dá para corrigir tudo antes de salvar. A leitura acontece no aparelho: a foto não é enviada para lugar nenhum.
+- **Extrato e fatura do banco** (CSV ou OFX), com conferência antes de entrar. O que já foi importado é reconhecido e não entra duas vezes.
+- **Início:** saldo em conta, receitas, despesas, quanto sobra no mês, o que vence e comparação com o mês anterior.
+- **Lançamentos:** busca, filtros, parcelas e exportação para planilha.
+- **Contas:** o que vence nos próximos dias e as contas fixas que se repetem todo mês.
+- **Cartões:** fatura pelo dia de fechamento, limite e compras parceladas.
+- **Limites e metas:** quanto gastar por categoria e o que você quer juntar.
+- **Categorias** com ícone e cor à escolha, **perfis** separados (pessoal, empresa) e **relatório** do período em PDF ou planilha.
+- **Backup** em arquivo, com senha se quiser. Ao trazer de volta, o app junta com o que já existe, sem repetir.
 
-**Importante:** desinstalar o app ou limpar os dados do navegador apaga tudo. Faça um backup de vez em quando (o app lembra a cada 30 dias).
+## Instalar no celular
+
+- **Android (Chrome):** em **Mais**, toque em **Instalar no celular**. Também dá pelo menu do navegador, em **Instalar app**.
+- **iPhone (Safari):** **Compartilhar** e depois **Adicionar à Tela de Início**.
+
+Desinstalar o app ou limpar os dados do navegador apaga os lançamentos. Faça um backup de vez em quando, em **Mais**, **Fazer backup dos dados**.
 
 ## Desenvolvimento
+
 ```bash
 npm install
 npm run dev      # http://localhost:5173/Gestao/
-npm run build    # gera dist/ com o app + service worker offline + leitor de OCR
+npm test         # regras de cálculo, leitura, importação, cobrança e cópia
+npm run build    # confere os tipos e gera dist/
+npm run smoke    # abre a versão gerada num Chrome de verdade
 ```
-O deploy no GitHub Pages acontece a cada push na `main` (`.github/workflows/deploy.yml`).
+
+Cada envio ao GitHub passa por essas etapas. Na `main`, se tudo passar, o app é publicado (`.github/workflows/deploy.yml`).
+
+| Pasta | O que tem |
+| --- | --- |
+| `src/lib` | Regras: cálculos, faturas, repetição de contas, leitura de fotos, importação, backup |
+| `src/components` | Telas |
+| `tests` | Testes das regras |
+| `site` | Página de apresentação, termos de uso e privacidade |
+| `supabase` | Conta, assinatura e cópia criptografada na nuvem |
+
+O nome, a frase e a cor do app ficam em `src/brand.json`.
+
+### Conta e assinatura
+
+Vêm desligadas: sem configurar um servidor, o app sai completo, liberado e sem conta. O passo a passo para ligar está em [`supabase/LEIA-ME.md`](supabase/LEIA-ME.md).
+
+## Licença
+
+Todos os direitos reservados. Veja [`LICENSE`](LICENSE). Os componentes de terceiros estão listados no app, em Configurações, Licenças.

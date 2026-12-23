@@ -20,7 +20,7 @@ const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([hid
 
 /** Janela padrão do app: fecha com Esc, com o "voltar" do celular ou tocando fora, e mantém o foco dentro dela. */
 export default function Modal({ eyebrow, title, className = '', busy, onClose, onSubmit, top, children }: Props) {
-  const box = useRef<HTMLDivElement & HTMLFormElement>(null)
+  const box = useRef<HTMLDivElement>(null)
   const id = useId()
   const close = () => { if (!busy) onClose() }
   useBack(true, close)
@@ -49,12 +49,13 @@ export default function Modal({ eyebrow, title, className = '', busy, onClose, o
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
   }
 
-  const props = { ref: box, className: `modal glass ${className}`, role: 'dialog', 'aria-modal': true, 'aria-labelledby': id, tabIndex: -1, onKeyDown } as const
   const body = <>
     <div className="modal-head"><div>{eyebrow && <span className="eyebrow">{eyebrow}</span>}<h2 id={id}>{title}</h2></div><button type="button" className="icon-button" onClick={close} aria-label="Fechar" disabled={busy}><X size={19}/></button></div>
     {children}
   </>
   return createPortal(<div className={`modal-backdrop ${top ? 'top' : ''}`} onMouseDown={e => { if (e.target === e.currentTarget) close() }}>
-    {onSubmit ? <form {...props} onSubmit={e => { e.stopPropagation(); onSubmit(e) }} noValidate>{body}</form> : <div {...props}>{body}</div>}
+    <div ref={box} className={`modal glass ${className}`} role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} onKeyDown={onKeyDown}>
+      {onSubmit ? <form className="modal-form" onSubmit={e => { e.stopPropagation(); onSubmit(e) }} noValidate>{body}</form> : body}
+    </div>
   </div>, document.body)
 }

@@ -5,6 +5,8 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, relative } from 'node:path'
 import brand from './src/brand.json' with { type: 'json' }
+import { companyProblems, type Company } from './site/company.ts'
+import { sitePlugin } from './site/plugin.ts'
 
 const require = createRequire(import.meta.url)
 const pkgDir = (name: string) => dirname(require.resolve(`${name}/package.json`))
@@ -84,9 +86,9 @@ function offlineApp(base: string, api: string): Plugin {
         hash.update(manifest)
         for (const p of listDir('public')) { const f = relative('public', p); if (/^(boot\.js|icon-(192|512|maskable-512)\.png|favicon-\d+\.png|apple-touch-icon\.png)$/.test(f)) { files.push(f); hash.update(readFileSync(p)) } }
         for (const [f, item] of Object.entries(bundle)) {
-          // .woff é só para navegador antigo; o leitor de fotos (13 MB) e as licenças baixam só quando são usados
-          if (f.endsWith('.map') || f.endsWith('.woff') || f === 'sw.js' || f === 'licencas.txt' || f.startsWith('ocr/')) continue
-          if (!files.includes(f) && !f.endsWith('.html')) files.push(f)
+          // .woff é só para navegador antigo; o leitor de fotos (13 MB) e as licenças baixam só quando são usados; as páginas de venda não são do app
+          if (f.endsWith('.map') || f.endsWith('.woff') || f === 'sw.js' || f === 'licencas.txt' || f.startsWith('ocr/') || f.startsWith('site/') || f.endsWith('/index.html')) continue
+          if (!files.includes(f)) files.push(f)
           hash.update(f).update(item.type === 'chunk' ? item.code : item.source)
         }
         const sw = readFileSync('src/sw-template.js', 'utf8')
@@ -98,11 +100,20 @@ function offlineApp(base: string, api: string): Plugin {
 }
 
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), ['VITE_', 'BASE_'])
+  const env = loadEnv(mode, process.cwd(), ['VITE_', 'BASE_', 'SITE', 'EMPRESA'])
   // Vendas: só ligam quando o servidor de assinaturas está configurado. Sem isso, o app sai completo e sem conta.
   const sales = !!env.VITE_API_URL, missing = ['VITE_API_KEY', 'VITE_LICENSE_KEY'].filter(k => sales && !env[k])
   if (missing.length) throw new Error(`VITE_API_URL está preenchido, então também faltam: ${missing.join(', ')}. Veja supabase/LEIA-ME.md.`)
   // BASE_PATH=/ quando o app tiver domínio próprio; no GitHub Pages ele mora em /Gestao/.
   const base = env.BASE_PATH || '/Gestao/'
-  return { base, define: { __SALES__: JSON.stringify(sales) }, plugins: [react(), offlineApp(base, sales ? new URL(env.VITE_API_URL).origin : '')], build: { chunkSizeWarningLimit: 700 } }
+  // Quem vende precisa se identificar (Decreto 7.962/2013). EMPRESA aponta outro arquivo de dados, para testes.
+  const company = JSON.parse(readFileSync(env.EMPRESA || 'src/empresa.json', 'utf8')) as Company, problems = sales ? companyProblems(company) : []
+  if (problems.length) throw new Error(`Para vender, a lei pede os dados da empresa à vista. Preencha em src/empresa.json: ${problems.join('; ')}.`)
+  // Página de venda, termos e privacidade: entram com as vendas ligadas ou, só para ver como ficam, com SITE=1.
+  const url = env.SITE_URL ? `${env.SITE_URL.replace(/\/$/, '')}/` : ''
+  return {
+    base, define: { __SALES__: JSON.stringify(sales), __COMPANY__: JSON.stringify(sales ? company : null) },
+    plugins: [react(), offlineApp(base, sales ? new URL(env.VITE_API_URL).origin : ''), (sales || !!env.SITE) && sitePlugin({ base, url, live: sales, company })],
+    build: { chunkSizeWarningLimit: 700 },
+  }
 })

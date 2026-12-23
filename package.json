@@ -10,6 +10,7 @@
     "test": "vitest run",
     "build": "tsc -b && vite build",
     "smoke": "node scripts/smoke.mjs",
+    "telas": "node scripts/telas.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

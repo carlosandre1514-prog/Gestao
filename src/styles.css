@@ -167,7 +167,9 @@ input[type=checkbox]:disabled{opacity:.6}
 .modal-backdrop{position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:18px;background:rgba(4,2,8,.78);animation:fade .15s ease}
 .modal-backdrop.top{z-index:50}
 .modal{--pad:22px;display:grid;gap:15px;width:min(100%,500px);max-height:94vh;max-height:94dvh;overflow:auto;overscroll-behavior:contain;padding:var(--pad);border-radius:18px;background:var(--surface)!important;border:1px solid var(--line2)!important;outline:0;box-shadow:0 30px 90px rgba(0,0,0,.6);animation:rise .18s ease}
-.modal>*{min-width:0}
+/* o formulário não vira caixa: os campos continuam na grade da janela */
+.modal-form{display:contents}
+.modal>*,.modal-form>*{min-width:0}
 .modal.wide{width:min(100%,1000px)}
 .modal.receipt-modal{width:min(100%,620px)}
 .modal.ask{width:min(100%,420px)}
@@ -477,7 +479,8 @@ input[type=checkbox]:disabled{opacity:.6}
 .plan-list svg{flex:none;margin-top:2px;color:var(--green)}
 .plan-more>p{display:flex;gap:9px;line-height:1.5}
 .plan-more>p svg{flex:none;margin-top:2px}
-.plan-page a:not(.button),.modal p a{color:var(--violet)}
+.plan-company{padding:0 4px;line-height:1.55;overflow-wrap:anywhere}
+.plan-page a:not(.button),.setting-line a:not(.button),.modal p a{color:var(--violet)}
 /* cópia na nuvem */
 .cloud-panel{display:grid;gap:12px;align-content:start;grid-column:1/-1}
 .cloud-panel h2{display:flex;align-items:center;gap:9px}

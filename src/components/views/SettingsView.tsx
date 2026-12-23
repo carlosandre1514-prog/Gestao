@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { FileSpreadsheet, FlaskConical, Scale, Smartphone, Trash2 } from 'lucide-react'
+import { FileSpreadsheet, FlaskConical, LifeBuoy, Scale, Smartphone, Trash2 } from 'lucide-react'
 import { BRAND } from '../../brand'
 import { amountStr, currentMonthLocal, parseAmount, plural } from '../../lib/finance'
 import { toCsv } from '../../lib/exporters'
@@ -52,6 +52,7 @@ export default function SettingsView({ onInstall }: { onInstall: (() => void) | 
       {!standalone && <div className="setting-line"><Smartphone size={18}/><div><strong>Instalar no celular</strong><span>{onInstall ? 'Abre em tela cheia, funciona sem internet e protege os dados.' : isIos ? 'No Safari: toque em Compartilhar e depois em "Adicionar à Tela de Início".' : 'No menu do navegador, escolha "Instalar app" ou "Adicionar à tela inicial".'}</span></div>{onInstall && <button type="button" className="button secondary" onClick={onInstall}>Instalar</button>}</div>}
       <div className="setting-line"><FileSpreadsheet size={18}/><div><strong>Levar os dados para uma planilha</strong><span>Todos os lançamentos deste perfil, para Excel ou Google Planilhas.</span></div><button type="button" className="button secondary" onClick={() => void sheet()} disabled={!items.length}>Exportar</button></div>
       <div className="setting-line"><FlaskConical size={18}/><div><strong>Dados de exemplo</strong><span>Um perfil fictício para conhecer os recursos. Não se mistura com os seus dados.</span></div><button type="button" className="button secondary" onClick={() => void (profile.demo ? leaveDemo() : startDemo())}>{profile.demo ? 'Sair do exemplo' : 'Ver exemplo'}</button></div>
+      {__COMPANY__ && <div className="setting-line"><LifeBuoy size={18}/><div><strong>Atendimento</strong><span>{__COMPANY__.email}. Veja também os <a href={`${import.meta.env.BASE_URL}termos/`} target="_blank" rel="noopener">termos de uso</a> e a <a href={`${import.meta.env.BASE_URL}privacidade/`} target="_blank" rel="noopener">privacidade</a>.</span></div><a className="button secondary" href={`mailto:${__COMPANY__.email}`}>Escrever</a></div>}
       <div className="setting-line"><Scale size={18}/><div><strong>Licenças</strong><span>Componentes de terceiros usados no app.</span></div><button type="button" className="button secondary" onClick={() => setLicenses(true)}>Ver</button></div>
     </article>
     {licenses && <Licenses onClose={() => setLicenses(false)}/>}

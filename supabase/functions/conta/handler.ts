@@ -6,7 +6,7 @@ type User = { id: string; email: string }
 interface Body { action?: string; plan?: PlanId; method?: PayMethod; refund?: boolean }
 
 const licenseOf = (s: Server, user: User, sub?: Subscription) => (!sub?.paid_until ? null : signLicense(
-  { sub: user.id, email: user.email, plan: sub.plan, until: sub.paid_until, renews: sub.renews, since: sub.since, pay_url: sub.pay_url }, s.env.LICENSE_PRIVATE_KEY, s.now()))
+  { sub: user.id, email: user.email, plan: sub.plan, price: Number(sub.price), until: sub.paid_until, renews: sub.renews, since: sub.since, pay_url: sub.pay_url }, s.env.LICENSE_PRIVATE_KEY, s.now()))
 
 /** Situação da assinatura. Se o vencimento passou, confere direto no provedor: um aviso perdido não pode bloquear quem pagou. */
 async function status(s: Server, user: User) {
@@ -66,6 +66,7 @@ export async function conta(req: Request, s: Server): Promise<Response> {
   if (req.method !== 'POST') return reply({ error: 'Use POST.' }, 405)
   try {
     const user = await s.user(req), body = await req.json().catch(() => ({})) as Body
+    await s.log(user.id, String(body.action ?? ''), req)
     switch (body.action) {
       case 'situacao': return reply(await status(s, user))
       case 'assinar': return reply(await subscribe(s, user, body))

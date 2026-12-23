@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { mod11, validCnpj } from '../src/lib/cnpj'
 import { keyFromQr, parseDigitalReceipt, receiptConfidence, repairItems, validKey } from '../src/lib/receiptScan'
 import { cleanText } from '../src/lib/scanImage'
 
@@ -76,6 +77,17 @@ describe('maquininha e Pix', () => {
 
 describe('datas e chave de acesso', () => {
   it('comprovante nunca é do futuro', () => { expect(read('LOJA\nTOTAL 10,00\n25/12/2026').date).toBe('2025-12-25'); expect(read('LOJA\nTOTAL 10,00\n24/12/2026').date).toBe('2026-12-24') })
+  it('CNPJ com letras (empresas abertas desde 31/07/2026) e CNPJ lido errado', () => {
+    expect(['12.ABC.345/01DE-35', '12abc34501de35', '12.345.678/0001-95'].map(validCnpj)).toEqual([true, true, true])
+    expect(['12.ABC.345/01DE-36', '12.345.678/0001-90', '00.000.000/0000-00', '', '123'].map(validCnpj)).toEqual([false, false, false, false, false])
+    const cupom = NFCE.replaceAll('12.345.678/0001-95', '12.ABC.345/01DE-35')
+    expect(read(cupom)).toMatchObject({ merchant: 'SUPERMERCADO BOM PRECO', cnpj: '12.ABC.345/01DE-35', total: 93.15 })
+    expect(read(NFCE.replaceAll('0001-95', '0001-90')).cnpj).toBe('')
+    const base = '352612' + '12ABC34501DE35' + '65001000123456100123456', key = base + mod11(base)
+    expect(key).toHaveLength(44); expect(validKey(key)).toBe(true); expect(validKey(key.replace('ABC', 'ABD'))).toBe(false)
+    expect(read(`LOJA NOVA\nTOTAL R$ 10,00\nChave de acesso\n${key.replace(/(.{4})/g, '$1 ')}`)).toMatchObject({ access_key: key, cnpj: '12.ABC.345/01DE-35' })
+    expect(keyFromQr(`https://www.nfce.fazenda.sp.gov.br/qrcode?p=${key}|2|1|1|ABCDEF`)).toBe(key)
+  })
   it('dígito verificador da chave', () => { expect(KEY).toHaveLength(44); expect(validKey(KEY)).toBe(true); expect(validKey(KEY.replace('3526', '3527'))).toBe(false); expect(validKey('123')).toBe(false) })
   it('QR Code da nota corrige CNPJ, número e mês', () => {
     const qr = `https://www.nfce.fazenda.sp.gov.br/qrcode?p=${KEY}|2|1|1|ABC`

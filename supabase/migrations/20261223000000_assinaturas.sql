@@ -21,6 +21,7 @@ create index checkouts_user on public.checkouts (user_id, created_at desc);
 create table public.subscriptions (
   user_id uuid primary key references auth.users (id) on delete cascade,
   plan text not null,
+  price numeric(10, 2) not null default 0,                -- quanto esta pessoa paga: quem assinou antes de um reajuste continua no preço dela
   checkout_id text not null references public.checkouts (id) on delete cascade,
   paid_until date,                                        -- último dia pago
   provider_id text,                                       -- assinatura no provedor; vazio no pagamento único (Pix)
@@ -108,14 +109,14 @@ begin
         -- primeiro pagamento deste contrato: dias que ainda restavam do anterior não se perdem
         starts := greatest(case when sub_id is null then today else coalesce((p ->> 'dueDate')::date, today) end, cur.paid_until);
         update public.checkouts set paid_at = now(), subscription_id = sub_id where id = chk.id;
-        insert into public.subscriptions (user_id, plan, checkout_id, provider_id, renews)
-          values (holder, chk.plan, chk.id, sub_id, sub_id is not null)
+        insert into public.subscriptions (user_id, plan, price, checkout_id, provider_id, renews)
+          values (holder, chk.plan, chk.value, chk.id, sub_id, sub_id is not null)
         on conflict (user_id) do update set
-          plan = excluded.plan, checkout_id = excluded.checkout_id, provider_id = excluded.provider_id, renews = excluded.renews, since = now(), pay_url = null,
+          plan = excluded.plan, price = excluded.price, checkout_id = excluded.checkout_id, provider_id = excluded.provider_id, renews = excluded.renews, since = now(), pay_url = null,
           replaced_id = case when public.subscriptions.renews and public.subscriptions.provider_id is distinct from excluded.provider_id then public.subscriptions.provider_id else public.subscriptions.replaced_id end;
       elsif chk.id = cur.checkout_id then
         starts := coalesce((p ->> 'dueDate')::date, today); -- renovação: conta do vencimento, mesmo que tenha sido paga com atraso
-        update public.subscriptions set pay_url = null where user_id = holder;
+        update public.subscriptions set pay_url = null, price = coalesce((p ->> 'value')::numeric, price) where user_id = holder;
       else
         -- assinatura já trocada que cobrou mais uma vez: a pessoa pagou, então o tempo é dela, e a antiga precisa parar
         starts := greatest(coalesce((p ->> 'dueDate')::date, today), cur.paid_until);
@@ -171,7 +172,7 @@ begin
   insert into public.payments (id, user_id, checkout_id, value, starts_on, ends_on) values (code, holder, code, 0, until - 1, until)
     on conflict (id) do update set starts_on = excluded.starts_on, ends_on = excluded.ends_on;
   insert into public.subscriptions (user_id, plan, checkout_id, paid_until) values (holder, 'cortesia', code, until)
-    on conflict (user_id) do update set plan = excluded.plan, checkout_id = excluded.checkout_id, provider_id = null, pay_url = null, updated_at = now(),
+    on conflict (user_id) do update set plan = excluded.plan, price = 0, checkout_id = excluded.checkout_id, provider_id = null, pay_url = null, updated_at = now(),
       paid_until = (select max(ends_on) from public.payments where user_id = holder and status = 'paid');
   return 'Pronto: ' || lower(trim(mail)) || ' tem acesso até ' || to_char(until, 'DD/MM/YYYY') || '.';
 end $$;

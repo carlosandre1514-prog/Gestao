@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { BadgeCheck, Check, CreditCard, LoaderCircle, LogOut, QrCode, RefreshCw, ShieldCheck, Trash2, UserRound } from 'lucide-react'
 import { PLANS, REFUND_DAYS, TRIAL_DAYS, type PayMethod, type PlanId } from '../../../supabase/functions/_shared/plans.ts'
 import * as account from '../../lib/account'
+import { maskCnpj } from '../../lib/cnpj'
 import { fmtDate, money, plural } from '../../lib/finance'
 import { statusText } from '../../lib/planText'
 import { markPaying, type Plan } from '../../lib/useAccess'
@@ -100,7 +101,7 @@ export default function PlanView({ plan, cloud }: { plan: Plan; cloud: Cloud }) 
     <article className="panel glass settings-form plan-account">
       <h2>Sua conta</h2>
       {email ? <>
-        <div className="setting-line"><UserRound size={18}/><div><strong>{email}</strong><span>{cloud.on ? 'A conta guarda o e-mail, o plano e a cópia criptografada dos seus dados.' : 'A conta guarda só o e-mail e o plano. Seus lançamentos ficam neste aparelho.'}</span></div></div>
+        <div className="setting-line"><UserRound size={18}/><div><strong>{email}</strong><span>{cloud.on ? 'A conta guarda o e-mail, o plano e a cópia criptografada dos seus dados.' : 'A conta guarda o e-mail, o plano e os pagamentos. Seus lançamentos ficam neste aparelho.'}</span></div></div>
         <div className="inline-actions">
           <button type="button" className="button secondary" disabled={!!busy} onClick={() => void run('check', async () => { const l = await check(); toast(l ? 'Situação atualizada.' : 'Nenhum pagamento encontrado nesta conta.') })}><RefreshCw size={15}/> {busy === 'check' ? 'Conferindo…' : 'Conferir assinatura'}</button>
           {license && access.state !== 'ended' && (license.renews || canRefund) && <button type="button" className="button ghost" disabled={!!busy} onClick={() => void cancel()}>{busy === 'cancel' ? 'Cancelando…' : 'Cancelar assinatura'}</button>}
@@ -109,6 +110,8 @@ export default function PlanView({ plan, cloud }: { plan: Plan; cloud: Cloud }) 
         </div>
       </> : <div className="setting-line"><UserRound size={18}/><div><strong>Já é assinante?</strong><span>Entre com o e-mail usado na compra. Vale para outro celular ou para o computador.</span></div><button type="button" className="button secondary" onClick={() => setLogin('enter')}>Entrar</button></div>}
     </article>
+
+    {__COMPANY__ && <p className="muted small plan-company">Atendimento: <a href={`mailto:${__COMPANY__.email}`}>{__COMPANY__.email}</a>, com resposta em até 5 dias.<br/>{__COMPANY__.razao_social}, CNPJ {maskCnpj(__COMPANY__.cnpj)}. {__COMPANY__.endereco}</p>}
 
     {login && <Login buying={login !== 'enter'} onClose={() => setLogin(null)} onDone={async () => {
       const next = login; setLogin(null); refreshEmail(); cloud.reread()

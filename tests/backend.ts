@@ -117,7 +117,7 @@ export async function backend(over: Record<string, string> = {}) {
     },
     /** Pedido do app à função "conta". */
     async ask(token: string | null, action: string, extra: Record<string, unknown> = {}) {
-      const r = await conta(new Request('https://banco.test/functions/v1/conta', { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {}, body: JSON.stringify({ action, ...extra }) }), server)
+      const r = await conta(new Request('https://banco.test/functions/v1/conta', { method: 'POST', headers: { 'x-forwarded-for': '203.0.113.7, 10.0.0.1', ...(token && { Authorization: `Bearer ${token}` }) }, body: JSON.stringify({ action, ...extra }) }), server)
       return { status: r.status, headers: r.headers, body: await r.json() as { license?: string | null; url?: string; error?: string; ok?: boolean } }
     },
     /** A pessoa paga na tela do provedor. Devolve a cobrança. */

@@ -3,6 +3,8 @@ import { GRACE_DAYS } from './plans.ts'
 /** O "comprovante" da assinatura: assinado pelo servidor, conferido no aparelho até sem internet. */
 export interface License {
   sub: string; email: string; plan: string
+  /** Quanto esta pessoa paga por período. */
+  price: number
   /** Último dia pago (AAAA-MM-DD). */
   until: string
   /** Cobra sozinho no próximo vencimento. */

@@ -18,7 +18,7 @@ export interface Env {
 const NAMES: (keyof Env)[] = ['SUPABASE_URL', 'SUPABASE_SECRET_KEYS', 'APP_URL', 'APP_NAME', 'ASAAS_URL', 'ASAAS_API_KEY', 'ASAAS_WEBHOOK_TOKEN', 'LICENSE_PRIVATE_KEY']
 
 export interface Subscription {
-  user_id: string; plan: PlanId; checkout_id: string; paid_until: string | null; provider_id: string | null
+  user_id: string; plan: PlanId; price: number; checkout_id: string; paid_until: string | null; provider_id: string | null
   renews: boolean; since: string; pay_url: string | null; replaced_id: string | null
 }
 export interface ProviderPayment { id: string; status: string; dueDate: string; invoiceUrl?: string; value?: number; subscription?: string; checkoutSession?: string }
@@ -71,6 +71,8 @@ export function createServer(read: (name: string) => string | undefined, deps: {
       if (!u?.id || !u.email) throw new Refuse(401, 'Sua sessão terminou. Entre de novo com o seu e-mail.')
       return { id: u.id, email: u.email }
     },
+    /** Registro de acesso que a lei pede (data, hora e IP). Se falhar, o pedido da pessoa continua. */
+    log: (userId: string, action: string, req: Request) => supabase('/rest/v1/access_log', { method: 'POST', body: { user_id: userId, action: action.slice(0, 20), ip: (req.headers.get('x-forwarded-for') ?? '').slice(0, 200) }, headers: { Prefer: 'return=minimal' } }).catch(e => console.error(e)),
     /** Apaga a conta e, antes, a cópia na nuvem: o servidor de contas recusa apagar quem ainda tem arquivos. */
     async deleteUser(id: string) {
       for (const folder of ['dados', 'fotos']) for (;;) {
