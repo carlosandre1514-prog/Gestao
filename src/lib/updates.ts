@@ -1,3 +1,10 @@
+/** A tela aberta já é a versão que acabou de ser guardada? Com internet ela vem da rede, antes de o aparelho terminar de guardar. */
+async function upToDate() {
+  const html = await fetch(`${import.meta.env.BASE_URL}index.html`).then(r => r.text()).catch(() => '')
+  const files = [...html.matchAll(/(?:src|href)="([^"]*\/assets\/[^"]+)"/g)].map(m => m[1])
+  return files.length > 0 && files.every(f => document.querySelector(`[src="${f}"],[href="${f}"]`))
+}
+
 /** Instala o app no aparelho (funcionar sem internet) e avisa quando uma versão nova está pronta. */
 export function registerApp(onUpdate: () => void) {
   // Aba antiga pedindo um pedaço do app que a versão nova não tem mais: recarrega uma vez, em vez de travar.
@@ -8,7 +15,10 @@ export function registerApp(onUpdate: () => void) {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
   // a primeira troca é a própria instalação; as seguintes são versões novas
   let installed = !!navigator.serviceWorker.controller
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (installed) onUpdate(); installed = true })
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (installed) void upToDate().then(same => { if (!same) onUpdate() })
+    installed = true
+  })
   const start = async () => {
     try {
       const reg = await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { updateViaCache: 'none' })
