@@ -23,7 +23,7 @@ export default function MonthPicker({ value, onChange }: { value: string; onChan
   const pick = (ym: string) => { onChange(ym); setOpen(false) }
 
   return <div className="month-picker" ref={box}>
-    <button type="button" className="month-button" onClick={() => setOpen(v => !v)} aria-haspopup="dialog" aria-expanded={open}><CalendarDays size={15}/><span>{monthLabel(value)}</span></button>
+    <button type="button" className="month-button" onClick={() => setOpen(v => !v)} aria-label={`${monthLabel(value)}. Escolher outro mês`} aria-haspopup="dialog" aria-expanded={open}><CalendarDays size={15}/><span className="long">{monthLabel(value)}</span><span className="short" aria-hidden="true">{monthShort(Number(value.slice(0, 4)), Number(value.slice(5)) - 1)} {value.slice(0, 4)}</span></button>
     {open && <div className="month-pop glass" role="dialog" aria-label="Escolher mês">
       <div className="month-year"><button type="button" className="icon-button" onClick={() => setYear(y => y - 1)} aria-label="Ano anterior"><ChevronLeft size={16}/></button><strong>{year}</strong><button type="button" className="icon-button" onClick={() => setYear(y => y + 1)} aria-label="Próximo ano"><ChevronRight size={16}/></button></div>
       <div className="month-grid">{Array.from({ length: 12 }, (_, i) => { const ym = `${year}-${pad(i + 1)}`; return <button type="button" key={ym} className={`${ym === value ? 'on' : ''} ${ym === now ? 'now' : ''}`} aria-pressed={ym === value} aria-label={monthLabel(ym)} onClick={() => pick(ym)}>{monthShort(year, i)}</button> })}</div>

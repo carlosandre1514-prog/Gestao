@@ -1,6 +1,7 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { CircleAlert, CircleCheck, RefreshCw } from 'lucide-react'
 import Modal from './Modal'
+import { toastBus } from './toastBus'
 
 export interface Choice { id: string; label: string; hint?: string; tone?: 'danger' | 'primary' }
 export interface Question { title: string; body?: ReactNode; choices: Choice[]; cancel?: string }
@@ -20,6 +21,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
   const [t, setT] = useState<(Toast & { key: number }) | null>(null)
   const timer = useRef(0)
 
+  useEffect(() => { toastBus.dismiss = () => setT(null) }, [])
   const toast = useCallback((x: Toast | string) => {
     const next = { ...(typeof x === 'string' ? { text: x } : x), key: Date.now() }
     window.clearTimeout(timer.current)

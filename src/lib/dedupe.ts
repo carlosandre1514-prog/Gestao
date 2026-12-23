@@ -31,11 +31,13 @@ export function matchRows(rows: ImportRow[], existing: Transaction[], opts: { ca
     return { ...r, selected: type === 'settle' ? r.selected : false, match: { type, id: t.id, label: t.merchant || t.description, date: t.occurred_on } }
   }
 
-  // 1ª passada: repetição certa — mesmo identificador do banco, ou mesmo dia, valor e descrição
+  const sameInvoice = (t: Transaction) => !!opts.cardId && t.card_id === opts.cardId && t.invoice_month === opts.invoiceMonth
+
+  // 1ª passada: repetição certa — mesmo identificador do banco, ou mesmo dia (ou fatura), valor e descrição
   const first = rows.map(r => {
     const c = candidates(r)
     const hit = (r.ref && c.find(t => t.import_ref === r.ref))
-      || c.find(t => t.source === 'import' && t.occurred_on === r.occurred_on && normText(t.description) === normText(r.description) && !(r.ref && t.import_ref))
+      || c.find(t => t.source === 'import' && (t.occurred_on === r.occurred_on || sameInvoice(t)) && normText(t.description) === normText(r.description) && !(r.ref && t.import_ref))
     return hit ? mark(r, hit, 'same') : r
   })
 
@@ -45,7 +47,7 @@ export function matchRows(rows: ImportRow[], existing: Transaction[], opts: { ca
     const near = candidates(r).filter(t => {
       if (t.source === 'import') return false
       // na fatura, a parcela traz a data da compra original: vale o mês da fatura, não o dia
-      if (opts.cardId && t.card_id === opts.cardId && t.invoice_month === opts.invoiceMonth) return true
+      if (sameInvoice(t)) return true
       if ((r.method === 'credit') !== (t.method === 'credit')) return false
       return Math.abs(daysBetween(t.occurred_on, r.occurred_on)) <= (t.is_paid ? 3 : 7)
     }).sort((a, b) => Math.abs(daysBetween(a.occurred_on, r.occurred_on)) - Math.abs(daysBetween(b.occurred_on, r.occurred_on)))

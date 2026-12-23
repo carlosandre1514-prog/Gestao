@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bestBuyDay, currentInvoice, invoiceClosing, invoiceDue, invoiceMonthFor, invoiceOf, usedLimit } from '../src/lib/cards'
+import { bestBuyDay, currentInvoice, dateInInvoice, invoiceClosing, invoiceDue, invoiceMonthFor, invoiceOf, usedLimit } from '../src/lib/cards'
 import { card, tx } from './helpers'
 
 describe('fatura do cartão', () => {
@@ -23,6 +23,13 @@ describe('fatura do cartão', () => {
     expect(invoiceMonthFor('2027-02-27', c)).toBe('2027-03')
     expect(invoiceMonthFor('2027-02-28', c)).toBe('2027-04')
     expect(invoiceClosing(c, '2027-03')).toBe('2027-02-28')
+  })
+  it('parcela da fatura do banco conta no mês dela, não no mês da compra', () => {
+    const c = card({ closing_day: 3, due_day: 10 })
+    expect(dateInInvoice('2026-12-02', c, '2026-12')).toBe('2026-12-02') // compra do próprio ciclo fica como está
+    expect(dateInInvoice('2026-10-05', c, '2027-01')).toBe('2026-12-05')
+    expect(dateInInvoice('2026-08-31', c, '2026-12')).toBe('2026-11-30')
+    for (const m of ['2026-12', '2027-01', '2027-06']) expect(invoiceMonthFor(dateInInvoice('2026-10-15', c, m), c)).toBe(m)
   })
   it('status, estorno e limite usado', () => {
     const c = card()

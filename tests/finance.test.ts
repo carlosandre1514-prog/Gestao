@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addMonths, balanceAt, byCategory, dayIn, isDate, last12Months, monthLabel, monthsBetween, monthsOfYear, parseAmount, parseDate, shiftMonth, totals } from '../src/lib/finance'
+import { addMonths, amountSearch, amountStr, balanceAt, byCategory, dayIn, dayLabel, fmtDay, inYear, isDate, last12Months, monthLabel, monthsBetween, monthsOfYear, normText, parseAmount, parseDate, shiftMonth, totals, trimStart } from '../src/lib/finance'
 import { tx } from './helpers'
 
 describe('dinheiro', () => {
@@ -41,6 +41,21 @@ describe('datas', () => {
   })
 })
 
+describe('valores para digitar e buscar', () => {
+  it('mostra os centavos quando existem', () => expect([1150, 26.9, 0.05, 0, null].map(amountStr)).toEqual(['1150', '26,90', '0,05', '', '']))
+  it('a busca acha o valor como a pessoa escreve', () => {
+    for (const q of ['1150', '1.150', '1150,00', '1.150,00', 'R$ 1.150,00']) expect(normText(amountSearch(1150))).toContain(normText(q).replace(/^r /, ''))
+    for (const q of ['26,9', '26,90']) expect(normText(amountSearch(26.9))).toContain(normText(q))
+  })
+})
+
+describe('datas para ler', () => {
+  it('título do dia nas listas', () => {
+    expect(['2026-12-23', '2026-12-22', '2026-12-24', '2026-12-17', '2025-12-20'].map(d => dayLabel(d, '2026-12-23'))).toEqual(['Hoje', 'Ontem', 'Amanhã', 'Quinta, 17 de dezembro', 'Sábado, 20 de dezembro de 2025'])
+  })
+  it('data curta esconde só o ano atual', () => expect([fmtDay('2026-12-07', '2026-12-23'), fmtDay('2025-12-07', '2026-12-23')]).toEqual(['07/12', '07/12/2025']))
+})
+
 describe('gráficos', () => {
   const items = [tx({ amount: 30, category: 'Mercado' }), tx({ amount: 10, category: ' ' }), tx({ kind: 'income', amount: 100, occurred_on: '2026-01-31' })]
   it('monta 12 meses terminando no período', () => {
@@ -48,7 +63,19 @@ describe('gráficos', () => {
     expect(s).toHaveLength(12)
     expect(s[0].key).toBe('2026-01'); expect(s[0].income).toBe(100)
     expect(s[11]).toMatchObject({ key: '2026-12', expense: 40, profit: -40, month: 'dez/26' })
-    expect(monthsOfYear(items, 2026)[11].expense).toBe(40)
+    expect(monthsOfYear(items, 2026, '2027-02')[11].expense).toBe(40)
+  })
+  it('no ano atual, para no mês de hoje: depois dele só há contas fixas e o resultado seria falso', () => {
+    expect(monthsOfYear(items, 2026, '2026-03').map(m => m.month)).toEqual(['jan', 'fev', 'mar'])
+    expect(monthsOfYear(items, 2025, '2026-03')).toHaveLength(12)
+    const at = (d: string) => tx({ occurred_on: d })
+    expect([at('2026-03-31'), at('2026-04-01'), at('2025-12-31')].map(t => inYear(t, 2026, '2026-03'))).toEqual([true, false, false])
+    expect(inYear(at('2027-05-10'), 2027, '2026-03')).toBe(true) // ano seguinte: mostra o que já foi planejado
+  })
+  it('esconde os meses vazios do começo, mas mantém pelo menos 6', () => {
+    const s = last12Months(items, '2026-12')
+    expect(trimStart(last12Months([items[0]], '2026-12')).map(m => m.month)).toEqual(['jul/26', 'ago/26', 'set/26', 'out/26', 'nov/26', 'dez/26'])
+    expect(trimStart(s)).toHaveLength(12); expect(trimStart(last12Months([], '2026-12'))).toHaveLength(12)
   })
   it('agrupa por categoria com porcentagem', () => expect(byCategory(items, 'expense')).toEqual([{ name: 'Mercado', value: 30, pct: 75 }, { name: 'Outros', value: 10, pct: 25 }]))
 })

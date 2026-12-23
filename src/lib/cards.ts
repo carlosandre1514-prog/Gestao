@@ -1,5 +1,5 @@
 import type { Card, Transaction } from '../types'
-import { addDays, cents, dayIn, shiftMonth } from './finance'
+import { addDays, addMonths, cents, dayIn, shiftMonth } from './finance'
 
 type Cycle = Pick<Card, 'closing_day' | 'due_day'>
 
@@ -14,6 +14,12 @@ export function invoiceMonthFor(date: string, card: Cycle) {
 }
 export const invoiceDue = (card: Cycle, invoice: string) => dayIn(invoice, card.due_day)
 export const invoiceClosing = (card: Cycle, invoice: string) => dayIn(card.due_day > card.closing_day ? invoice : shiftMonth(invoice, -1), card.closing_day)
+/** Na fatura do banco, a parcela 3/10 traz a data da compra original: aqui ela passa a contar no mês da própria parcela. */
+export function dateInInvoice(date: string, card: Cycle, invoice: string) {
+  let d = date
+  for (let i = 1; i < 240 && invoiceMonthFor(d, card) < invoice; i++) d = addMonths(date, i)
+  return d
+}
 /** Fatura que está recebendo compras hoje. */
 export const openInvoice = (card: Cycle, today: string) => invoiceMonthFor(today, card)
 

@@ -88,11 +88,6 @@ export function storageError(e: unknown) {
 }
 
 /* ───────────── Fotos ───────────── */
-export async function saveReceiptBlob(blob: Blob) {
-  const id = newId()
-  await (await db()).put('receipts', { id, blob, created_at: nowIso() })
-  return id
-}
 const urlCache = new Map<string, string>()
 export async function receiptUrl(id: string) {
   if (urlCache.has(id)) return urlCache.get(id)!

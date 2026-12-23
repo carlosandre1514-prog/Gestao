@@ -22,6 +22,8 @@ interface Writer {
   remove: (store: DataStore, id: string) => Promise<void>
   /** Marca um id como apagado mesmo que ele não exista (o mês de uma conta fixa que não deve voltar). */
   bury: (id: string) => Promise<void>
+  /** Guarda a foto junto com o lançamento: ou entram os dois, ou nenhum. */
+  photo: (blob: Blob) => Promise<string>
 }
 
 async function change(work: (w: Writer) => Promise<void>, opts: { tombstones?: boolean } = {}): Promise<Undo> {
@@ -40,6 +42,7 @@ async function change(work: (w: Writer) => Promise<void>, opts: { tombstones?: b
       await tx.objectStore(s).put({ ...rec, created_at: prev?.created_at ?? (rec as Stamped).created_at ?? at, updated_at: at } as never)
       await tx.objectStore('deleted').delete(rec.id)
     },
+    photo: async blob => { const id = newId(); await tx.objectStore('receipts').put({ id, blob, created_at: at }); return id },
     bury: async id => { if (opts.tombstones !== false) await tx.objectStore('deleted').put({ id, store: 'transactions', deleted_at: at }) },
     remove: async (s, id) => {
       const prev = (await tx.objectStore(s).get(id)) as Stamped | undefined
@@ -103,9 +106,15 @@ export async function loadProfiles() {
   const d = await db()
   let list = await d.getAll('profiles')
   if (!list.some(p => !p.demo)) {
-    const first: FinanceProfile = { id: newId(), name: 'Pessoal', emoji: 'casa', opening_balance: 0, monthly_goal: 0, created_at: nowIso() }
-    await d.put('profiles', first)
-    list = [first, ...list]
+    // confere de novo dentro da gravação: duas leituras ao mesmo tempo (ou duas abas) criariam um perfil cada uma
+    const t = d.transaction('profiles', 'readwrite')
+    list = await t.store.getAll()
+    if (!list.some(p => !p.demo)) {
+      const first: FinanceProfile = { id: newId(), name: 'Pessoal', emoji: 'casa', opening_balance: 0, monthly_goal: 0, created_at: nowIso() }
+      await t.store.put(first)
+      list = [first, ...list]
+    }
+    await t.done
   }
   return list.sort((a, b) => Number(!!a.demo) - Number(!!b.demo) || byCreated(a, b))
 }
@@ -140,20 +149,20 @@ async function createRule(w: Writer, profileId: string, input: TransactionInput,
   await w.put('transactions', { ...input, is_fixed: true, id: existingId ?? occurrenceId(id, month), profile_id: profileId, recurrence_id: id, recurrence_month: month })
 }
 
-export function createTransaction(profileId: string, input: TransactionInput, repeat: Repeat = { type: 'once' }) {
-  const data = { ...input, paid_on: input.paid_on ?? paidOn(input) }
+export function createTransaction(profileId: string, input: TransactionInput, repeat: Repeat = { type: 'once' }, photo?: Blob | null) {
   return change(async w => {
+    const data = { ...input, paid_on: input.paid_on ?? paidOn(input), receipt_path: photo ? await w.photo(photo) : input.receipt_path }
     if (repeat.type === 'monthly') return createRule(w, profileId, data, repeat)
     const rows = repeat.type === 'installments' ? buildInstallments(data, repeat.plan, newId()) : [data]
     for (const r of rows) await w.put('transactions', { ...r, id: newId(), profile_id: profileId })
   })
 }
 
-export function updateTransaction(profileId: string, id: string, input: TransactionInput, scope: Scope = 'one', repeat: Repeat = { type: 'once' }) {
+export function updateTransaction(profileId: string, id: string, input: TransactionInput, scope: Scope = 'one', repeat: Repeat = { type: 'once' }, photo?: Blob | null) {
   return change(async w => {
     const prev = await w.get('transactions', id)
     if (!prev) throw new Error('Este lançamento não existe mais.')
-    const next: Transaction = { ...prev, ...input, paid_on: paidOn(input, prev) }
+    const next: Transaction = { ...prev, ...input, paid_on: paidOn(input, prev), receipt_path: photo ? await w.photo(photo) : input.receipt_path }
     if (repeat.type === 'monthly' && !prev.recurrence_id) return createRule(w, prev.profile_id ?? profileId, next, repeat, id)
     await w.put('transactions', next)
     if (scope === 'one') return

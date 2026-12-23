@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { decodeText, parseCsv, parseOfx, readStatementFile, toImportRows } from '../src/lib/importers'
+import { decodeText, installmentIn, parseCsv, parseOfx, readStatementFile, toImportRows } from '../src/lib/importers'
 import { matchRows } from '../src/lib/dedupe'
-import { tx } from './helpers'
+import { dateInInvoice } from '../src/lib/cards'
+import { card, tx } from './helpers'
 import type { Transaction } from '../src/types'
 
 /* Os formatos abaixo imitam o desenho das colunas de cada banco; os dados são inventados. */
@@ -40,9 +41,14 @@ describe('extrato OFX', () => {
 })
 
 describe('fatura do cartão', () => {
-  it('compra vem positiva; pagamento e estorno vêm desmarcados', () => {
+  it('compra vem positiva; estorno abate da fatura; o pagamento da anterior vem desmarcado', () => {
     const rows = toImportRows(parseCsv('date,title,amount\n2026-12-01,Padaria,12.50\n2026-12-02,Pagamento recebido,-500.00\n2026-12-03,Estorno,-20.00'), 'card', 'Automática')
-    expect(rows.map(r => r.selected)).toEqual([true, false, false])
+    expect(rows.map(r => [r.kind, r.selected])).toEqual([['expense', true], ['income', false], ['income', true]])
+    expect(rows[1].note).toMatch(/fatura anterior/)
+  })
+  it('entende a parcela escrita de vários jeitos, sem confundir com data', () => {
+    expect(['Loja - Parcela 3/10', 'LOJA X 03/10', 'LOJA (2/12)', 'PARC 1 DE 6 LOJA', 'Loja parc. 2/3'].map(installmentIn)).toEqual([{ n: 3, of: 10 }, { n: 3, of: 10 }, { n: 2, of: 12 }, { n: 1, of: 6 }, { n: 2, of: 3 }])
+    expect(['UBER 24/7', 'COMPRA 12/12/2026', 'POSTO KM 101', 'LOJA 1/1', 'PIZZARIA 5/4'].map(installmentIn)).toEqual([undefined, undefined, undefined, undefined, undefined])
   })
   it('banco que exporta as compras negativas', () => {
     const rows = toImportRows(parseCsv('Data;Descrição;Valor\n01/12/2026;A;-10,00\n01/12/2026;B;-20,00\n01/12/2026;C;-30,00\n02/12/2026;D;-5,00\n03/12/2026;PAGAMENTO;65,00'), 'card', 'Automática')
@@ -73,6 +79,14 @@ describe('sem duplicar', () => {
   it('usa o identificador do banco mesmo quando a descrição foi editada', () => {
     const r = toImportRows(parseCsv(BANKS['Nubank (conta)'][0]), 'bank', 'Automática')
     expect(matchRows(r, [tx({ source: 'import', import_ref: 'abc-1', amount: 93.15, description: 'Feira', occurred_on: '2026-12-01' })])[0].match?.type).toBe('same')
+  })
+  it('importar a mesma fatura parcelada duas vezes não repete, mesmo com a data ajustada para o mês da parcela', () => {
+    const c = card(), r = toImportRows(parseCsv('date,title,amount\n2026-10-05,Loja - Parcela 3/10,100.00'), 'card', 'Automática')
+    const occurred_on = dateInInvoice('2026-10-05', c, '2027-01')
+    const p = tx({ source: 'import', description: r[0].description, amount: 100, method: 'credit', card_id: 'c1', invoice_month: '2027-01', occurred_on, installment: r[0].installment })
+    expect(occurred_on).toBe('2026-12-05')
+    expect(matchRows(r, [p], { cardId: 'c1', invoiceMonth: '2027-01' })[0]).toMatchObject({ selected: false, match: { type: 'same' } })
+    expect(matchRows(r, [p], { cardId: 'c1', invoiceMonth: '2027-02' })[0].match).toBeUndefined() // a fatura seguinte traz outra parcela
   })
   it('na fatura, reconhece a parcela pelo mês da fatura, não pela data', () => {
     const r = toImportRows(parseCsv('date,title,amount\n2026-10-05,Loja - Parcela 3/10,100.00'), 'card', 'Automática')

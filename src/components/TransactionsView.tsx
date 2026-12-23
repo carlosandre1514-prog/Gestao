@@ -1,62 +1,69 @@
-import { useState } from 'react'
-import { Camera, CheckCircle2, Pin } from 'lucide-react'
+import { Fragment, useMemo, useState } from 'react'
+import { Camera, Pin, Plus, Repeat2 } from 'lucide-react'
 import type { Transaction } from '../types'
-import { fmtDate, money, parseLocalDate } from '../lib/finance'
+import { dayLabel, fmtDate, money, plural, sum, todayLocal } from '../lib/finance'
 import { METHOD_LABEL } from '../lib/categories'
+import { useFin } from '../lib/financeContext'
+import { useFeedback } from './ui/Feedback'
 import TxRow from './TxRow'
 
-type Tab = 'income' | 'debit' | 'credit'
-const TABS: [Tab, string][] = [['income', 'Entradas'], ['debit', 'Despesas no débito / Pix'], ['credit', 'Despesas no crédito']]
-const SHORT: Record<Tab, string> = { income: 'Entradas', debit: 'Débito / Pix', credit: 'Crédito' }
+type Tab = 'all' | 'income' | 'debit' | 'credit'
+const TABS: [Tab, string, string][] = [['all', 'Tudo', 'Tudo'], ['income', 'Entradas', 'Entradas'], ['debit', 'Débito, Pix e dinheiro', 'À vista'], ['credit', 'Cartão de crédito', 'Crédito']]
+const matchTab = (t: Transaction, tab: Tab) => tab === 'all' || (tab === 'income' ? t.kind === 'income' : t.kind === 'expense' && (t.method === 'credit') === (tab === 'credit'))
+/** Quantos lançamentos entram na tela de cada vez: milhares de uma vez travam celulares simples. */
+const PAGE = 60
 
-const matchTab = (t: Transaction, tab: Tab) => (tab === 'income' ? t.kind === 'income' : t.kind === 'expense' && (tab === 'credit' ? t.method === 'credit' : t.method !== 'credit'))
+type Props = { items: Transaction[]; periodLabel: string; onEdit: (t: Transaction) => void; onNew: () => void; compact?: boolean }
 
-type Props = { items: Transaction[]; periodLabel: string; onEdit: (t: Transaction) => void; onTogglePaid: (t: Transaction) => void; onNew: () => void; compact?: boolean }
+export default function TransactionsView({ items, periodLabel, onEdit, onNew, compact }: Props) {
+  const { setPaid, cards } = useFin()
+  const { act } = useFeedback()
+  const [tab, setTab] = useState<Tab>('all')
+  const [limit, setLimit] = useState(PAGE)
+  const list = useMemo(() => items.filter(t => matchTab(t, tab)), [items, tab])
+  const fixed = useMemo(() => list.filter(t => t.is_fixed), [list])
+  const variable = useMemo(() => list.filter(t => !t.is_fixed), [list])
+  const cardName = useMemo(() => new Map(cards.map(c => [c.id, c.name])), [cards])
+  const net = (l: Transaction[]) => sum(l.filter(t => t.kind === 'income')) - sum(l.filter(t => t.kind === 'expense'))
+  const spent = (l: Transaction[]) => (tab === 'all' ? l.filter(t => t.kind === 'expense') : l)
+  // compra no cartão é paga pela fatura: só entra como "em aberto" na aba do próprio cartão
+  const open = spent(list).filter(t => !t.is_paid && (tab === 'credit' || !t.card_id))
+  const today = todayLocal()
 
-export default function TransactionsView({ items, periodLabel, onEdit, onTogglePaid, onNew, compact }: Props) {
-  const [tab, setTab] = useState<Tab>('debit')
-  const list = items.filter(t => matchTab(t, tab))
-  const fixed = list.filter(t => t.is_fixed)
-  const variable = list.filter(t => !t.is_fixed)
-  const total = (l: Transaction[]) => l.reduce((s, t) => s + Number(t.amount), 0)
-  const paid = (l: Transaction[]) => total(l.filter(t => t.is_paid))
-  const counts = Object.fromEntries(TABS.map(([k]) => [k, items.filter(t => matchTab(t, k)).length]))
-  const paidWord = tab === 'income' ? 'recebidas' : 'pagas'
+  const toggle = (t: Transaction) => void act(t.is_paid ? `${t.description}: voltou para ${t.kind === 'income' ? 'a receber' : 'a pagar'}.` : `${t.description}: ${t.kind === 'income' ? 'recebido' : 'pago'}.`, setPaid(t, !t.is_paid))
+  /** Compra no cartão é paga junto com a fatura, na tela Cartões. */
+  const box = (t: Transaction) => t.card_id
+    ? <input type="checkbox" checked={t.is_paid} disabled title="É paga junto com a fatura" aria-label={`${t.description}: paga junto com a fatura`}/>
+    : <input type="checkbox" checked={t.is_paid} onChange={() => toggle(t)} aria-label={`${t.description}: ${t.kind === 'income' ? 'recebido' : 'pago'}`}/>
 
-  const table = (rows: Transaction[], isFixed: boolean) => rows.length === 0
-    ? <p className="table-empty">Nenhum lançamento {isFixed ? 'fixo' : 'variável'}.</p>
-    : compact ? <div className="tx-cards">{rows.map(t => <div key={t.id} className={`tx-card ${t.is_paid ? '' : 'pending'}`}>
-        <label className="tx-check" title={tab === 'income' ? 'Recebido' : 'Pago'}><input type="checkbox" checked={t.is_paid} onChange={() => onTogglePaid(t)} aria-label={tab === 'income' ? 'Recebido' : 'Pago'}/></label>
-        <TxRow t={t} onClick={() => onEdit(t)}/>
-      </div>)}</div>
-    : <div className="table-scroll"><table className="data-table">
-      <thead><tr><th title={tab === 'income' ? 'Recebido' : 'Pago'}>{tab === 'income' ? 'Rec.' : 'Pago'}</th><th>{isFixed ? 'Vence' : 'Data'}</th><th>Hora</th><th>Descrição</th><th>Onde</th><th>Categoria</th>{tab !== 'income' && <th>Forma</th>}<th className="num">Valor</th></tr></thead>
-      <tbody>{rows.map(t => <tr key={t.id} className={`clickable ${t.is_paid ? '' : 'pending'}`} onClick={() => onEdit(t)}>
-        <td onClick={e => e.stopPropagation()}><input type="checkbox" checked={t.is_paid} onChange={() => onTogglePaid(t)} aria-label="Pago"/></td>
-        <td>{isFixed ? `dia ${parseLocalDate(t.occurred_on).getDate()}` : fmtDate(t.occurred_on)}</td>
-        <td className="muted">{t.occurred_time?.slice(0, 5) ?? '—'}</td>
-        <td><span className="desc">{t.description}</span>{t.is_fixed && <span className="tag">fixa</span>}{t.receipt_path && <Camera size={13} className="inline-icon" aria-label="com comprovante"/>}</td>
-        <td className="muted">{t.merchant ?? '—'}</td>
-        <td><span className="cat-pill">{t.category}</span></td>
-        {tab !== 'income' && <td className="muted">{METHOD_LABEL[t.method]}</td>}
-        <td className={`num ${t.kind === 'income' ? 'positive' : 'negative'}`}>{money(Number(t.amount))}</td>
-      </tr>)}</tbody>
-    </table></div>
-
-  const summary = <div className={`summary-cards ${compact ? 'mini' : ''}`}>
-      <div className="summary-card"><span>Fixas {paidWord} {fixed.length > 0 && fixed.every(t => t.is_paid) && <CheckCircle2 size={14} className="positive"/>}</span><strong>{money(paid(fixed))}</strong><small>de {money(total(fixed))} previsto</small></div>
-      <div className="summary-card"><span>Variáveis</span><strong>{money(total(variable))}</strong><small>{variable.length} lançamento(s)</small></div>
-      <div className="summary-card"><span>Total da aba</span><strong>{money(total(list))}</strong><small>{money(total(list) - paid(list))} {tab === 'income' ? 'a receber' : 'a pagar'}</small></div>
-    </div>
+  const table = (rows: Transaction[], what: string, byDay = false) => rows.length === 0 ? <p className="table-empty">Nenhum lançamento {what}.</p> : <>
+    {compact ? <div className="tx-cards">{rows.slice(0, limit).map((t, i) => <Fragment key={t.id}>
+      {byDay && t.occurred_on !== rows[i - 1]?.occurred_on && <h4 className="day-title">{dayLabel(t.occurred_on, today)}</h4>}
+      <div className={`tx-card ${t.is_paid || t.card_id ? '' : 'pending'}`}><label className="tx-check">{box(t)}</label><TxRow t={t} onClick={onEdit} noDate={byDay}/></div>
+    </Fragment>)}</div>
+      : <div className="table-scroll"><table className="data-table">
+        <thead><tr><th>{tab === 'income' ? 'Recebido' : 'Pago'}</th><th>Data</th><th>Descrição</th><th>Onde</th><th>Categoria</th><th>Forma</th><th className="num">Valor</th></tr></thead>
+        <tbody>{rows.slice(0, limit).map(t => <tr key={t.id} className={`clickable ${t.is_paid || t.card_id ? '' : 'pending'}`} onClick={() => onEdit(t)}>
+          <td onClick={e => e.stopPropagation()}>{box(t)}</td>
+          <td>{fmtDate(t.occurred_on)}{t.occurred_time ? <span className="muted"> {t.occurred_time.slice(0, 5)}</span> : ''}</td>
+          <td><button className="desc link" onClick={e => { e.stopPropagation(); onEdit(t) }}>{t.description}</button>{t.installment && <span className="tag">{t.installment.n}/{t.installment.of}</span>}{t.recurrence_id && <Repeat2 size={13} className="inline-icon" aria-label="conta fixa"/>}{(t.receipt_path || t.receipt) && <Camera size={13} className="inline-icon" aria-label="com comprovante"/>}</td>
+          <td className="muted">{t.merchant ?? ''}</td><td><span className="cat-pill">{t.category}</span></td>
+          <td className="muted">{t.kind === 'income' ? 'Entrada' : cardName.get(t.card_id ?? '') ?? METHOD_LABEL[t.method]}</td>
+          <td className={`num ${t.kind === 'income' ? 'positive' : 'negative'}`}>{t.kind === 'income' ? '+' : '−'} {money(t.amount)}</td>
+        </tr>)}</tbody>
+      </table></div>}
+    {rows.length > limit && <button className="button secondary big" onClick={() => setLimit(n => n + PAGE * 2)}>Mostrar mais ({rows.length - limit})</button>}
+  </>
 
   return <section className="panel glass">
-    <div className="tabs" role="tablist">{TABS.map(([k, label]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{compact ? SHORT[k] : label}<span className="count">{counts[k]}</span></button>)}</div>
-    <div className="panel-heading spaced"><div><div><h2>{TABS.find(t => t[0] === tab)![1]}</h2><p>{periodLabel} · {list.length} lançamento(s)</p></div></div><button className="button secondary" onClick={onNew}>Adicionar</button></div>
-    {compact && summary}
-    <h3 className="section-title"><Pin size={14}/> {tab === 'income' ? 'Entradas fixas' : 'Despesas fixas'}</h3>
-    {table(fixed, true)}
-    <h3 className="section-title">{tab === 'income' ? 'Entradas variáveis' : 'Despesas variáveis'}</h3>
-    {table(variable, false)}
-    {!compact && summary}
+    <div className="tabs" role="tablist">{TABS.map(([k, label, short]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => { setTab(k); setLimit(PAGE) }}>{compact ? short : label}</button>)}</div>
+    <div className="panel-heading spaced"><div><div><h2>{TABS.find(t => t[0] === tab)![1]}</h2><p>{periodLabel} · {plural(list.length, 'lançamento', 'lançamentos')}</p></div></div><button className="button secondary" onClick={onNew}><Plus size={15}/> Adicionar</button></div>
+    <div className={`summary-cards ${compact ? 'mini' : ''}`}>
+      <div className="summary-card"><span>{tab === 'all' ? 'Resultado' : 'Total'}</span><strong>{money(tab === 'all' ? net(list) : sum(list))}</strong></div>
+      <div className="summary-card"><span>{tab === 'income' ? 'Receitas fixas' : 'Despesas fixas'}</span><strong>{money(sum(spent(fixed)))}</strong></div>
+      <div className="summary-card"><span>{tab === 'income' ? 'A receber' : tab === 'credit' ? 'A pagar na fatura' : 'A pagar'}</span><strong className={open.length ? 'warn' : ''}>{money(sum(open))}</strong></div>
+    </div>
+    {fixed.length > 0 && <><h3 className="section-title"><Pin size={14}/> Contas fixas</h3>{table(fixed, 'fixo')}<h3 className="section-title">Outros lançamentos</h3></>}
+    {table(variable, fixed.length ? 'além das contas fixas' : 'neste período', true)}
   </section>
 }

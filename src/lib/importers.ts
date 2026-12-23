@@ -1,4 +1,4 @@
-import { guessCategory } from './categories'
+import { guessCategory, type Suggest } from './categories'
 import { parseAmount, parseDate, round2 } from './finance'
 import type { RowMatch } from './dedupe'
 import type { PaymentMethod, TransactionKind } from '../types'
@@ -16,8 +16,19 @@ export interface ImportRow {
   category: string
   /** Identificador que o banco dá ao lançamento (FITID do OFX ou coluna "Identificador"). */
   ref: string | null
+  /** Parcela informada na fatura ("3/10"). */
+  installment?: { n: number; of: number }
+  /** Por que a linha veio desmarcada. */
+  note?: string
   /** Lançamento que já existe no app e parece ser o mesmo. */
   match?: RowMatch
+}
+
+/** "LOJA X - Parcela 3/10", "LOJA X 03/10", "PARC 3 DE 10" → { n: 3, of: 10 } */
+export function installmentIn(s: string) {
+  const m = /parc(?:ela)?\.?\s*(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})(?!\d)/i.exec(s) ?? /(?:^|\s)\(?(\d{1,2})\/(\d{1,2})\)?\s*$/.exec(s)
+  const n = Number(m?.[1]), of = Number(m?.[2])
+  return n >= 1 && of >= 2 && n <= of && of <= 48 ? { n, of } : undefined
 }
 
 /** Divide uma linha CSV respeitando aspas. */
@@ -127,9 +138,9 @@ export function parseOfx(text: string): RawRow[] {
 
 /**
  * Extrato (conta): valor negativo = saída (despesa no débito/Pix), positivo = entrada.
- * Fatura (cartão): valor positivo = compra no crédito; negativo = pagamento/estorno (vem desmarcado).
+ * Fatura (cartão): valor positivo = compra no crédito; negativo = estorno; o pagamento da fatura anterior vem desmarcado.
  */
-export function toImportRows(raw: RawRow[], doc: DocType, defaultCategory: string): ImportRow[] {
+export function toImportRows(raw: RawRow[], doc: DocType, defaultCategory: string, suggest: Suggest = (t, k) => guessCategory(t.join(' '), k)): ImportRow[] {
   // Em alguns bancos a fatura vem com as compras negativas: se quase tudo é negativo, o sinal está invertido.
   const flip = doc === 'card' && raw.length > 2 && raw.filter(r => r.amount < 0).length / raw.length > 0.7
   return raw.map((r, id) => {
@@ -138,17 +149,18 @@ export function toImportRows(raw: RawRow[], doc: DocType, defaultCategory: strin
       const isCredit = (flip ? -r.amount : r.amount) < 0
       const isPayment = /pagamento|pgto|pagto/i.test(r.description)
       return {
-        id, selected: !isCredit && !isPayment, occurred_on: r.date, description: r.description, amount: Math.abs(r.amount), ref: r.ref,
-        kind: isCredit ? 'income' : 'expense', method: 'credit',
-        category: isCredit ? 'Reembolso' : defaultCategory !== 'Automática' ? defaultCategory : guessCategory(r.description),
+        id, selected: !isPayment, occurred_on: r.date, description: r.description, amount: Math.abs(r.amount), ref: r.ref,
+        kind: isCredit ? 'income' : 'expense', method: 'credit', installment: isCredit ? undefined : installmentIn(r.description),
+        note: isPayment ? 'Pagamento da fatura anterior' : undefined,
+        category: isCredit ? 'Reembolso' : defaultCategory !== 'Automática' ? defaultCategory : suggest([r.description]),
       }
     }
     const kind: TransactionKind = r.amount < 0 ? 'expense' : 'income'
     const isCardBill = /(pagamento|pgto|pagto|pag)\b.*\b(fatura|cart)|fatura cart/i.test(r.description)
     return {
       id, selected: !isCardBill, occurred_on: r.date, description: r.description, amount: Math.abs(r.amount), kind, ref: r.ref,
-      method: isPix ? 'pix' : 'debit',
-      category: defaultCategory !== 'Automática' ? defaultCategory : guessCategory(r.description, kind),
+      method: isPix ? 'pix' : 'debit', note: isCardBill ? 'Pagamento de fatura: as compras já contam uma a uma' : undefined,
+      category: defaultCategory !== 'Automática' ? defaultCategory : suggest([r.description], kind),
     }
   })
 }
@@ -159,7 +171,7 @@ export function decodeText(buf: ArrayBuffer) {
   return text.includes('\uFFFD') ? new TextDecoder('windows-1252').decode(buf) : text
 }
 
-export async function readStatementFile(file: File, doc: DocType, defaultCategory: string) {
+export async function readStatementFile(file: File, doc: DocType, defaultCategory: string, suggest?: Suggest) {
   const buf = await file.arrayBuffer()
   const head = new Uint8Array(buf.slice(0, 4))
   if (head[0] === 0x25 && head[1] === 0x50) throw new Error('Este arquivo é um PDF. Baixe o extrato em OFX ou CSV no app do banco.')
@@ -168,5 +180,5 @@ export async function readStatementFile(file: File, doc: DocType, defaultCategor
   const isOfx = /\.ofx$/i.test(file.name) || /<OFX>/i.test(text)
   const raw = isOfx ? parseOfx(text) : parseCsv(text)
   if (raw.length === 0) throw new Error('Nenhum lançamento reconhecido no arquivo.')
-  return toImportRows(raw, doc, defaultCategory)
+  return toImportRows(raw, doc, defaultCategory, suggest)
 }

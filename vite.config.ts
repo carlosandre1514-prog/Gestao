@@ -1,11 +1,11 @@
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
+import brand from './src/brand.json' with { type: 'json' }
 
-const BASE = '/Gestao/'
 const require = createRequire(import.meta.url)
 const pkgDir = (name: string) => dirname(require.resolve(`${name}/package.json`))
 
@@ -17,28 +17,74 @@ const OCR_FILES: [string, string][] = [
   ['ocr/por.traineddata.gz', join(pkgDir('@tesseract.js-data/por'), '4.0.0_best_int/por.traineddata.gz')],
 ]
 
-function offlineApp(): Plugin {
+const manifest = JSON.stringify({
+  id: './', name: `${brand.name} — ${brand.tagline}`, short_name: brand.name, description: brand.description, lang: 'pt-BR', dir: 'ltr',
+  start_url: './', scope: './', display: 'standalone', orientation: 'portrait', background_color: brand.color, theme_color: brand.color, categories: ['finance', 'productivity'],
+  icons: [
+    { src: 'icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' }, { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+    { src: 'icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+  ],
+  // Segurar o dedo no ícone do app mostra estes atalhos.
+  shortcuts: [
+    { name: 'Foto do comprovante', short_name: 'Foto', url: './?acao=foto', icons: [{ src: 'icon-192.png', sizes: '192x192' }] },
+    { name: 'Novo lançamento', short_name: 'Lançar', url: './?acao=novo', icons: [{ src: 'icon-192.png', sizes: '192x192' }] },
+  ],
+  // "Compartilhar" a imagem do comprovante (do banco ou da galeria) direto para o app.
+  share_target: { action: './compartilhar', method: 'POST', enctype: 'multipart/form-data', params: { files: [{ name: 'foto', accept: ['image/*'] }] } },
+}, null, 2)
+
+const listDir = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).flatMap(f => { const p = join(dir, f); return statSync(p).isDirectory() ? listDir(p) : [p] }) : [])
+
+/** Regras de segurança: o app só carrega arquivos dele mesmo e só conversa com ele mesmo (e com o servidor de assinaturas, se houver). */
+const csp = (api: string) => [
+  "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'", "img-src 'self' blob: data:", "font-src 'self'",
+  `connect-src 'self'${api ? ` ${api}` : ''}`, "worker-src 'self'", "manifest-src 'self'", "object-src 'none'", "base-uri 'self'", "form-action 'self'",
+].join('; ')
+
+function offlineApp(base: string, api: string): Plugin {
   return {
     name: 'finora-offline',
+    transformIndexHtml: (html, ctx) => html
+      .replace(/%MARCA%/g, brand.name).replace(/%SLOGAN%/g, brand.tagline).replace(/%DESCRICAO%/g, brand.description).replace(/%COR%/g, brand.color)
+      .replace('<!--csp-->', ctx.server ? '' : `<meta http-equiv="Content-Security-Policy" content="${csp(api)}" />`),
     // Em desenvolvimento, serve os arquivos do OCR direto do node_modules.
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        const hit = OCR_FILES.find(([path]) => req.url === BASE + path)
+        const path = (req.url ?? '').split('?')[0].slice(base.length)
+        if (path === 'manifest.webmanifest') { res.setHeader('Content-Type', 'application/manifest+json'); return res.end(manifest) }
+        const hit = OCR_FILES.find(([p]) => p === path)
         if (!hit) return next()
         res.setHeader('Content-Type', hit[0].endsWith('.gz') ? 'application/octet-stream' : 'application/javascript')
         res.end(readFileSync(hit[1]))
       })
     },
-    // No build, copia o OCR e gera o service worker com a lista de tudo o que precisa ficar salvo offline.
-    generateBundle(_, bundle) {
-      for (const [path, src] of OCR_FILES) this.emitFile({ type: 'asset', fileName: path, source: readFileSync(src) })
-      const all = ['', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'icon-maskable-512.png', 'favicon-32.png', 'favicon-64.png', ...Object.keys(bundle), ...OCR_FILES.map(f => f[0])]
-      const files = [...new Set(all.filter(f => !f.endsWith('.map')))]
-      const version = createHash('sha256').update(files.join('|')).digest('hex').slice(0, 12)
-      const sw = readFileSync('src/sw-template.js', 'utf8').replace('__VERSION__', version).replace('__FILES__', JSON.stringify(files))
-      this.emitFile({ type: 'asset', fileName: 'sw.js', source: sw })
+    // No build, copia o OCR e gera o service worker com a lista do que precisa ficar salvo no aparelho.
+    generateBundle: {
+      order: 'post',
+      handler(_, bundle) {
+        const hash = createHash('sha256'), ocr = createHash('sha256')
+        for (const [path, src] of OCR_FILES) { const source = readFileSync(src); ocr.update(source); this.emitFile({ type: 'asset', fileName: path, source }) }
+        this.emitFile({ type: 'asset', fileName: 'manifest.webmanifest', source: manifest })
+        // a versão depende do CONTEÚDO: trocar só o ícone também atualiza o app de quem já instalou
+        const files = ['index.html', 'manifest.webmanifest']
+        hash.update(manifest)
+        for (const p of listDir('public')) { const f = relative('public', p); if (/^(boot\.js|icon-(192|512|maskable-512)\.png|favicon-\d+\.png|apple-touch-icon\.png)$/.test(f)) { files.push(f); hash.update(readFileSync(p)) } }
+        for (const [f, item] of Object.entries(bundle)) {
+          if (f.endsWith('.map') || f.endsWith('.woff') || f === 'sw.js') continue // .woff é só para navegador antigo
+          if (!files.includes(f) && !f.endsWith('.html')) files.push(f)
+          hash.update(f).update(item.type === 'chunk' ? item.code : item.source)
+        }
+        const sw = readFileSync('src/sw-template.js', 'utf8')
+          .replace('__VERSION__', hash.digest('hex').slice(0, 12)).replace('__OCR__', ocr.digest('hex').slice(0, 12)).replace('__FILES__', JSON.stringify(files))
+        this.emitFile({ type: 'asset', fileName: 'sw.js', source: sw })
+      },
     },
   }
 }
 
-export default defineConfig({ base: BASE, plugins: [react(), offlineApp()] })
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), ['VITE_', 'BASE_'])
+  // BASE_PATH=/ quando o app tiver domínio próprio; no GitHub Pages ele mora em /Gestao/.
+  const base = env.BASE_PATH || '/Gestao/'
+  return { base, plugins: [react(), offlineApp(base, env.VITE_API_URL ? new URL(env.VITE_API_URL).origin : '')], build: { chunkSizeWarningLimit: 700 } }
+})

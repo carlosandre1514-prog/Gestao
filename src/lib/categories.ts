@@ -1,3 +1,6 @@
+import type { Transaction } from '../types'
+import { normText } from './finance'
+
 export const EXPENSE_CATEGORIES = [
   'Alimentação', 'Mercado', 'Transporte', 'Combustível', 'Moradia', 'Contas', 'Saúde', 'Educação',
   'Lazer', 'Assinaturas', 'Compras', 'Vestuário', 'Pets', 'Viagem', 'Serviços', 'Outros',
@@ -49,26 +52,37 @@ export function withColors<T extends { name: string; value: number; pct: number 
   return colored
 }
 
-/** Sugere categoria a partir do texto (estabelecimento/descrição). */
+/** Sugere categoria a partir do texto (estabelecimento/descrição), já sem acentos e em minúsculas. A primeira regra que bater vale. */
 const RULES: [RegExp, string][] = [
-  [/ifood|rappi|restaur|lanch|pizz|burger|padaria|cafe|café|bar |sushi|aÇa|acai|açaí|mc ?donald|bk |outback|subway/i, 'Alimentação'],
-  [/mercado|supermerc|atacad|assai|assaí|carrefour|extra|pão de açúcar|hortifruti|sacol/i, 'Mercado'],
-  [/uber|99 ?(pop|app|taxi|tecnologia)|taxi|táxi|metr[oô]|ônibus|onibus|bilhete|estaciona|pedágio|pedagio|sem parar/i, 'Transporte'],
-  [/posto|shell|ipiranga|petrobras|br distrib|combust|gasolina|etanol/i, 'Combustível'],
-  [/aluguel|condom|iptu/i, 'Moradia'],
-  [/energia|enel|cemig|light|copel|sabesp|água|agua|internet|vivo|claro|tim |oi |net |celular|gás|gas natural/i, 'Contas'],
-  [/farm|drog|raia|pacheco|hospital|clínica|clinica|médic|medic|odonto|laborat|unimed/i, 'Saúde'],
-  [/escola|faculd|curso|udemy|alura|livrar/i, 'Educação'],
-  [/netflix|spotify|prime|disney|hbo|max |youtube|apple\.com|google|icloud|figma|adobe|chatgpt|openai|anthropic|claude/i, 'Assinaturas'],
-  [/cinema|ingresso|show|teatro|steam|playstation|xbox/i, 'Lazer'],
-  [/renner|riachuelo|c&a|zara|shein|nike|adidas|centauro/i, 'Vestuário'],
-  [/amazon|mercado ?livre|magalu|magazine|americanas|shopee|aliexpress|kabum/i, 'Compras'],
-  [/pet|ração|racao|veterin/i, 'Pets'],
-  [/hotel|airbnb|latam|gol |azul|booking|decolar/i, 'Viagem'],
-  [/sal[aá]rio|folha|pagamento de sal/i, 'Salário'],
+  [/mercado ?(livre|pago)|amazon|magalu|magazine|americanas|shopee|aliexpress|kabum|casas bahia/, 'Compras'],
+  [/ifood|rappi|restaur|lanch|pizz|burg|padaria|panific|\bcafe|\bbar\b|sushi|\bacai\b|mc ?donald|\bbk\b|outback|subway|sorvet|confeitaria|churrasc|espet/, 'Alimentação'],
+  [/mercado|mercearia|supermerc|hiperm|atacad|\bassai\b|carrefour|\bextra\b|pao de acucar|hortifruti|sacolao|acougue/, 'Mercado'],
+  [/petshop|\bpet\b|\bracao\b|veterin|petz|cobasi/, 'Pets'],
+  [/\buber\b|\b99 ?(pop|app|taxi|tecnologia)|\btaxi|\bmetro\b|onibus|bilhete unico|estaciona|pedagio|sem parar|\bviacao\b/, 'Transporte'],
+  [/\bposto\b|\bshell\b|ipiranga|petrobras|combust|gasolina|etanol|auto posto/, 'Combustível'],
+  [/aluguel|condomin|\biptu\b|imobiliaria/, 'Moradia'],
+  [/energia|\benel\b|\bcemig\b|\blight\b|\bcopel\b|sabesp|saneamento|\bagua\b|\bluz\b|internet|\bvivo\b|\bclaro\b|\btim\b|\boi\b|\bnet\b|celular|\bgas\b|telefonica/, 'Contas'],
+  [/farma|\bdrog|\braia\b|pacheco|hospital|clinica|\bmedic|odonto|dentista|laborat|unimed|academia/, 'Saúde'],
+  [/escola|faculd|universid|\bcurso|udemy|alura|livrar|papelaria/, 'Educação'],
+  [/netflix|spotify|\bprime\b|disney|\bhbo\b|\bmax\b|youtube|apple com|\bgoogle\b|icloud|figma|adobe|chatgpt|openai|anthropic|\bclaude\b|streaming|assinatura/, 'Assinaturas'],
+  [/cinema|\bcine\b|ingresso|\bshow\b|teatro|\bsteam\b|playstation|\bxbox\b/, 'Lazer'],
+  [/renner|riachuelo|\bc a\b|\bzara\b|shein|\bnike\b|adidas|centauro|calcados|vestuario/, 'Vestuário'],
+  [/hotel|pousada|airbnb|\blatam\b|\bgol\b|\bazul\b|booking|decolar/, 'Viagem'],
 ]
-export function guessCategory(text: string, kind: 'income' | 'expense' = 'expense') {
-  if (kind === 'income') return /sal[aá]rio|folha/i.test(text) ? 'Salário' : /rend|invest|cdb|tesouro/i.test(text) ? 'Investimentos' : /estorno|reembol/i.test(text) ? 'Reembolso' : /pix|transf|ted|doc/i.test(text) ? 'Transferência' : 'Outros'
+export function guessCategory(raw: string, kind: 'income' | 'expense' = 'expense') {
+  const text = normText(raw)
+  if (kind === 'income') return /salario|folha/.test(text) ? 'Salário' : /\brend|invest|\bcdb\b|tesouro|dividend/.test(text) ? 'Investimentos' : /estorno|reembol/.test(text) ? 'Reembolso' : /\bpix\b|transf|\bted\b|\bdoc\b/.test(text) ? 'Transferência' : 'Outros'
   for (const [re, cat] of RULES) if (re.test(text)) return cat
   return 'Outros'
 }
+
+/** Aprende com o histórico: se você sempre põe "Padaria do Zé" em Lazer, a próxima já vem em Lazer. */
+export function categorySuggester(items: Pick<Transaction, 'kind' | 'description' | 'merchant' | 'category' | 'occurred_on'>[]) {
+  const seen = new Map<string, string>()
+  for (const t of [...items].sort((a, b) => a.occurred_on.localeCompare(b.occurred_on))) if (t.category !== 'Outros') for (const s of [t.description, t.merchant]) if (s && normText(s).length > 2) seen.set(`${t.kind}:${normText(s)}`, t.category)
+  return (texts: (string | null | undefined)[], kind: 'income' | 'expense' = 'expense') => {
+    for (const s of texts) { const hit = s && seen.get(`${kind}:${normText(s)}`); if (hit) return hit }
+    return guessCategory(texts.filter(Boolean).join(' '), kind)
+  }
+}
+export type Suggest = ReturnType<typeof categorySuggester>

@@ -20,14 +20,16 @@ export const balanceAt = (opening: number, items: Transaction[], day: string) =>
 const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
 const compact = new Intl.NumberFormat('pt-BR', { notation: 'compact', maximumFractionDigits: 1 })
 export const money = (n: number) => brl.format(n || 0)
-export const shortMoney = (n: number) => `R$ ${compact.format(n)}`
+/** Espaço que não quebra a linha: nos gráficos o valor ficava partido em dois. */
+export const shortMoney = (n: number) => `R$\u00a0${compact.format(n)}`
 
 /* ───────────── Datas ───────────── */
 const pad = (n: number) => String(n).padStart(2, '0')
 const isoOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 export const parseLocalDate = (iso: string) => new Date(`${iso}T12:00:00`)
 export const inMonth = (x: Transaction, ym: string) => x.occurred_on.slice(0, 7) === ym
-export const inYear = (x: Transaction, y: number) => x.occurred_on.slice(0, 4) === String(y)
+/** No ano atual conta só até o mês de hoje (`now`): os meses à frente têm apenas as contas fixas e dariam um resultado falso. */
+export const inYear = (x: Transaction, y: number, now: string) => { const ym = x.occurred_on.slice(0, 7), year = String(y); return ym.startsWith(year) && (!now.startsWith(year) || ym <= now) }
 
 /** Data de hoje no fuso local (AAAA-MM-DD). Evita o desvio de toISOString(), que usa UTC. */
 export const todayLocal = () => isoOf(new Date())
@@ -54,6 +56,16 @@ const dateFmt = new Intl.DateTimeFormat('pt-BR')
 const monthFmt = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' })
 const monthShortFmt = new Intl.DateTimeFormat('pt-BR', { month: 'short' })
 export const fmtDate = (iso: string) => { const d = parseLocalDate(iso); return Number.isNaN(d.getTime()) ? '—' : dateFmt.format(d) }
+/** Data curta para listas: sem o ano quando é o ano atual. */
+export const fmtDay = (iso: string, today = todayLocal()) => (iso.slice(0, 4) === today.slice(0, 4) ? fmtDate(iso).slice(0, 5) : fmtDate(iso))
+const weekFmt = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })
+/** Título de cada dia nas listas do celular. */
+export function dayLabel(iso: string, today: string) {
+  const n = daysBetween(today, iso)
+  if (n >= -1 && n <= 1) return ['Ontem', 'Hoje', 'Amanhã'][n + 1]
+  const s = weekFmt.format(parseLocalDate(iso)).replace('-feira', '')
+  return s[0].toUpperCase() + s.slice(1) + (iso.slice(0, 4) === today.slice(0, 4) ? '' : ` de ${iso.slice(0, 4)}`)
+}
 export const monthLabel = (ym: string) => (isMonth(ym) ? monthFmt.format(new Date(`${ym}-15T12:00:00`)) : 'Período inválido')
 export const monthShort = (y: number, m: number) => monthShortFmt.format(new Date(y, m, 1)).replace('.', '')
 export const monthName = (ym: string) => monthLabel(ym).split(' ')[0]
@@ -99,9 +111,14 @@ export function last12Months(items: Transaction[], ym: string) {
     return { ...of(key), month: `${monthShort(y, m - 1)}/${String(y).slice(2)}` }
   })
 }
-export function monthsOfYear(items: Transaction[], year: number) {
+export function monthsOfYear(items: Transaction[], year: number, now: string) {
   const of = monthly(items)
-  return Array.from({ length: 12 }, (_, i) => ({ ...of(`${year}-${pad(i + 1)}`), month: monthShort(year, i) }))
+  return Array.from({ length: 12 }, (_, i) => ({ ...of(`${year}-${pad(i + 1)}`), month: monthShort(year, i) })).filter(p => !now.startsWith(String(year)) || p.key <= now)
+}
+/** Tira do gráfico os meses vazios de antes do primeiro lançamento (deixa pelo menos 6). */
+export const trimStart = <T extends { income: number; expense: number }>(series: T[]) => {
+  const first = series.findIndex(p => p.income || p.expense)
+  return first > 0 ? series.slice(Math.min(first, Math.max(0, series.length - 6))) : series
 }
 
 export function byCategory(items: Transaction[], kind: 'income' | 'expense') {
@@ -126,8 +143,10 @@ export function parseAmount(raw: string) {
   if (s === '' || !/^\d*\.?\d+$/.test(s)) return NaN
   return neg ? -Number(s) : Number(s)
 }
-/** Número para mostrar num campo de texto ("1234,5"). */
-export const amountStr = (n: number | null | undefined) => (n ? String(round2(n)).replace('.', ',') : '')
+/** Número para mostrar num campo de texto ("1234,50" ou "1200"). */
+export const amountStr = (n: number | null | undefined) => (!n ? '' : Number.isInteger(round2(n)) ? String(round2(n)) : round2(n).toFixed(2).replace('.', ','))
+/** Valor escrito dos jeitos que a pessoa pode digitar na busca: "1150,00" e "1.150,00". */
+export const amountSearch = (n: number) => `${Number(n).toFixed(2)} ${money(n)}`
 
 export const normText = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`

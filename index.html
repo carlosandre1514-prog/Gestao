@@ -2,17 +2,31 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0a0117" />
-    <meta name="description" content="Finora — controle de gastos pessoal. Os dados ficam só no seu aparelho." />
+    <!--csp-->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="%COR%" />
+    <meta name="description" content="%DESCRICAO%" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png" />
     <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Finora" />
-    <title>Finora | Gestão Financeira</title>
+    <meta name="apple-mobile-web-app-title" content="%MARCA%" />
+    <title>%MARCA% | %SLOGAN%</title>
+    <style>
+      body{margin:0;background:#09070f;color:#f5f0ff}
+      .boot{min-height:100vh;min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;text-align:center;font:500 15px system-ui,sans-serif;box-sizing:border-box}
+      .boot img{border-radius:20px}.boot p{margin:0;max-width:320px;line-height:1.5;color:#b9acc9}
+      .boot button{border:0;border-radius:12px;padding:13px 20px;font:600 15px system-ui,sans-serif;background:#7c2ae0;color:#fff}
+    </style>
+    <script src="./boot.js" defer></script>
   </head>
-  <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
+  <body>
+    <div id="root"><div class="boot"><img src="./icon-192.png" alt="" width="84" height="84" /><strong>%MARCA%</strong><p>Abrindo…</p>
+      <div id="boot-help" hidden><p>Está demorando mais que o normal. Confira a internet e tente de novo — seus dados continuam salvos no aparelho.</p><br /><button id="boot-retry" type="button">Tentar de novo</button></div></div></div>
+    <noscript><div class="boot"><p>O %MARCA% precisa do JavaScript ligado no navegador para funcionar.</p></div></noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
 </html>

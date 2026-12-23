@@ -1,205 +1,274 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  LayoutDashboard, ArrowLeftRight, Camera, Target, ChartNoAxesCombined, Settings, Search, Plus, Menu, X,
-  CircleAlert, RefreshCw, FileUp, ChevronLeft, ChevronRight, ChevronDown, Check, Smartphone, Ellipsis, ReceiptText, Tags, DatabaseBackup,
+  ArrowLeftRight, CalendarClock, Camera, ChartNoAxesCombined, Check, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CreditCard, DatabaseBackup, Ellipsis,
+  FileUp, FlaskConical, LayoutDashboard, Plus, ReceiptText, RefreshCw, Search, Settings, Smartphone, Tags, Target, X, type LucideIcon,
 } from 'lucide-react'
-import { currentMonthLocal, inMonth, inYear, monthLabel, shiftMonth } from './lib/finance'
+import { BRAND } from './brand'
+import { amountSearch, currentMonthLocal, inMonth, inYear, monthLabel, monthName, normText, plural, shiftMonth } from './lib/finance'
 import { useFinance } from './lib/useFinance'
+import { FinanceProvider } from './lib/financeContext'
 import { useIsMobile } from './lib/useIsMobile'
 import { CategoriesProvider } from './lib/categoriesContext'
+import { useBack } from './lib/backStack'
+import { registerApp, warmUpReader } from './lib/updates'
+import { changesSinceBackup, lastBackupAt } from './lib/db'
 import type { Transaction, TransactionInput } from './types'
+import type { Repeat } from './lib/store'
+import { useFeedback } from './components/ui/Feedback'
+import MonthPicker from './components/ui/MonthPicker'
+import ErrorBoundary from './components/ErrorBoundary'
 import TransactionModal from './components/TransactionModal'
-import ReceiptModal from './components/ReceiptModal'
-import ImportModal from './components/ImportModal'
-import ProfileModal from './components/ProfileModal'
 import ProfileIcon from './components/ProfileIcon'
 import Dashboard from './components/Dashboard'
 import TransactionsView from './components/TransactionsView'
-import { BackupView, CategoriesView, GoalsView, ReceiptsView, ReportView, SettingsView } from './components/OtherViews'
+
+const ReceiptModal = lazy(() => import('./components/ReceiptModal'))
+const ImportModal = lazy(() => import('./components/ImportModal'))
+const ProfileModal = lazy(() => import('./components/ProfileModal'))
+const CardsView = lazy(() => import('./components/CardsView'))
+const BillsView = lazy(() => import('./components/views/BillsView'))
+const GoalsView = lazy(() => import('./components/views/GoalsView'))
+const ReceiptsView = lazy(() => import('./components/views/ReceiptsView'))
+const ReportView = lazy(() => import('./components/views/ReportView'))
+const CategoriesView = lazy(() => import('./components/views/CategoriesView'))
+const BackupView = lazy(() => import('./components/views/BackupView'))
+const SettingsView = lazy(() => import('./components/views/SettingsView'))
 
 const LOGO = `${import.meta.env.BASE_URL}favicon-64.png`
 
 type InstallPrompt = Event & { prompt: () => Promise<void> }
+type Page = 'Dashboard' | 'Movimentações' | 'Contas' | 'Cartões' | 'Metas' | 'Comprovantes' | 'Categorias' | 'Relatórios' | 'Backup' | 'Configurações'
+interface PageInfo { icon: LucideIcon; nav: string; title: string; short: string; text?: string; /** Mostra o seletor de mês e a busca. */ period?: boolean }
 
-const nav = [
-  ['Dashboard', LayoutDashboard], ['Movimentações', ArrowLeftRight], ['Comprovantes', Camera],
-  ['Metas', Target], ['Categorias', Tags], ['Relatórios', ChartNoAxesCombined], ['Backup', DatabaseBackup], ['Configurações', Settings],
-] as const
-type Page = (typeof nav)[number][0]
-
-const TITLES: Record<Page, string> = {
-  Dashboard: 'Seu financeiro, em um só lugar.', Movimentações: 'Entradas e despesas', Comprovantes: 'Seus comprovantes',
-  Metas: 'Metas', Categorias: 'Suas categorias', Relatórios: 'Relatório e PDF', Backup: 'Backup dos dados', Configurações: 'Configurações do perfil',
+const PAGES: Record<Page, PageInfo> = {
+  Dashboard: { icon: LayoutDashboard, nav: 'Início', title: 'Seu financeiro, em um só lugar', short: 'Visão geral', period: true },
+  Movimentações: { icon: ArrowLeftRight, nav: 'Lançamentos', title: 'Lançamentos', short: 'Lançamentos', period: true },
+  Contas: { icon: CalendarClock, nav: 'Contas', title: 'Contas', short: 'Contas', text: 'O que vence nos próximos dias e o que se repete todo mês.' },
+  Cartões: { icon: CreditCard, nav: 'Cartões', title: 'Cartões', short: 'Cartões', text: 'Faturas, limite e parcelas.' },
+  Metas: { icon: Target, nav: 'Limites e metas', title: 'Limites e metas', short: 'Limites e metas', text: 'Quanto gastar por categoria e o que você quer juntar.' },
+  Comprovantes: { icon: ReceiptText, nav: 'Comprovantes', title: 'Comprovantes', short: 'Comprovantes', period: true },
+  Categorias: { icon: Tags, nav: 'Categorias', title: 'Categorias', short: 'Categorias', text: 'Valem para todos os perfis.' },
+  Relatórios: { icon: ChartNoAxesCombined, nav: 'Relatório', title: 'Relatório', short: 'Relatório', period: true },
+  Backup: { icon: DatabaseBackup, nav: 'Backup', title: 'Backup dos dados', short: 'Backup', text: 'Uma cópia de tudo, para guardar fora do aparelho.' },
+  Configurações: { icon: Settings, nav: 'Configurações', title: 'Configurações', short: 'Configurações', text: 'Perfil, saldo inicial e o app.' },
 }
-// Títulos curtos para a tela do celular.
-const MOBILE_TITLES: Record<Page, string> = {
-  Dashboard: 'Visão geral', Movimentações: 'Movimentações', Comprovantes: 'Comprovantes',
-  Metas: 'Metas', Categorias: 'Categorias', Relatórios: 'Relatório', Backup: 'Backup', Configurações: 'Configurações',
-}
-const MORE_PAGES: Page[] = ['Metas', 'Categorias', 'Relatórios', 'Backup', 'Configurações']
-const NO_PERIOD: Page[] = ['Configurações', 'Metas', 'Categorias', 'Backup']
+const NAV = Object.keys(PAGES) as Page[]
+/** No celular, estas ficam no menu "Mais"; as outras têm lugar fixo na barra de baixo. */
+const MORE: Page[] = ['Comprovantes', 'Metas', 'Categorias', 'Relatórios', 'Backup', 'Configurações']
 
-type Modal = { type: 'tx'; tx?: Transaction | null; defaults?: Partial<TransactionInput> } | { type: 'receipt'; tx?: Transaction | null } | { type: 'import' } | { type: 'profile' } | null
+type Dialog =
+  | { type: 'tx'; tx?: Transaction | null; defaults?: Partial<TransactionInput>; repeat?: Repeat['type'] }
+  | { type: 'receipt'; tx?: Transaction | null; shared?: Blob | null }
+  | { type: 'import'; cardId?: string }
+  | { type: 'profile' }
+  | null
+
+/** Imagem que chegou pelo "compartilhar" do celular (guardada pelo service worker). */
+async function takeShared() {
+  const cache = await caches.open('finora-compartilhado'), key = new URL(`${import.meta.env.BASE_URL}compartilhado`, location.origin).href
+  const hit = await cache.match(key)
+  if (hit) await cache.delete(key)
+  return hit ? hit.blob() : null
+}
+let registered = false
 
 export default function App() {
+  const fin = useFinance()
+  const { toast } = useFeedback()
+  const isMobile = useIsMobile()
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null)
-  const [modal, setModal] = useState<Modal>(null)
+  const [dialog, setDialog] = useState<Dialog>(null)
   const [active, setActive] = useState<Page>('Dashboard')
   const [period, setPeriod] = useState(currentMonthLocal())
   const [mode, setMode] = useState<'month' | 'year'>('month')
   const [search, setSearch] = useState('')
-  const [mobileNav, setMobileNav] = useState(false)
-  const [moreOpen, setMoreOpen] = useState(false)
+  const [everywhere, setEverywhere] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
-  const isMobile = useIsMobile()
-  const [showBalance, setShowBalance] = useState(true)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [profileMenu, setProfileMenu] = useState(false)
+  const [pending, setPending] = useState('')
   const menuRef = useRef<HTMLDivElement>(null)
+  const started = useRef(false)
+  const page = PAGES[active], year = Number(period.slice(0, 4)), now = currentMonthLocal()
+  const periodLabel = mode === 'month' ? monthLabel(period) : `Ano de ${year}${now.startsWith(String(year)) && !now.endsWith('-12') ? `, até ${monthName(now)}` : ''}`
 
-  // Botão "Instalar app" (Android/Chrome). No iPhone: Compartilhar → Adicionar à Tela de Início.
+  const go = (to: string) => { setActive(to as Page); setMoreOpen(false); setProfileMenu(false); window.scrollTo({ top: 0 }) }
+  useBack(active !== 'Dashboard', () => go('Dashboard'))
+  useBack(moreOpen, () => setMoreOpen(false))
+  useBack(profileMenu, () => setProfileMenu(false))
+
+  /* ───────────── Abertura do app ───────────── */
   useEffect(() => {
+    if (registered) return
+    registered = true
+    registerApp(() => toast({ text: 'Versão nova pronta.', tone: 'info', ms: 60000, action: { label: 'Atualizar', run: () => location.reload() } }))
+  }, [toast])
+  useEffect(() => {
+    // "Instalar app" (Android e computador). No iPhone é pelo menu Compartilhar.
     const onPrompt = (e: Event) => { e.preventDefault(); setInstallPrompt(e as InstallPrompt) }
-    window.addEventListener('beforeinstallprompt', onPrompt)
-    return () => window.removeEventListener('beforeinstallprompt', onPrompt)
+    const onInstalled = () => setInstallPrompt(null)
+    window.addEventListener('beforeinstallprompt', onPrompt); window.addEventListener('appinstalled', onInstalled)
+    return () => { window.removeEventListener('beforeinstallprompt', onPrompt); window.removeEventListener('appinstalled', onInstalled) }
   }, [])
-
+  const ready = !!fin.profile
   useEffect(() => {
-    const close = (e: MouseEvent) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setProfileMenu(false) }
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [])
+    if (!ready || started.current) return
+    started.current = true
+    document.documentElement.dataset.ready = '1'
+    // atalhos do ícone, imagem compartilhada e link de demonstração
+    const q = new URLSearchParams(location.search), action = q.get('acao')
+    if (location.search) history.replaceState(history.state, '', location.pathname)
+    if (q.has('demo')) void fin.startDemo()
+    if (action === 'novo') setDialog({ type: 'tx' })
+    if (action === 'foto') setDialog({ type: 'receipt' })
+    if (action === 'compartilhado') void takeShared().then(shared => setDialog({ type: 'receipt', shared })).catch(() => setDialog({ type: 'receipt' }))
+    // com o app já aberto, deixa o leitor de comprovantes pronto para funcionar sem internet (só de quem usa de verdade)
+    const lite = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData
+    if (!lite && (fin.items.length > 0 || matchMedia('(display-mode: standalone)').matches)) setTimeout(() => void warmUpReader().catch(() => {}), 8000)
+  }, [ready]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const fin = useFinance()
-  const year = Number(period.slice(0, 4))
-
-  const visibleItems = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return fin.items.filter(x => (mode === 'month' ? inMonth(x, period) : inYear(x, year)) && (!q || `${x.description} ${x.category} ${x.merchant ?? ''}`.toLowerCase().includes(q)))
-  }, [fin.items, period, mode, year, search])
-  const searchedAll = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return q ? fin.items.filter(x => `${x.description} ${x.category} ${x.merchant ?? ''}`.toLowerCase().includes(q)) : fin.items
-  }, [fin.items, search])
-
-  const periodLabel = mode === 'month' ? monthLabel(period) : `Ano de ${year}`
-  const error = fin.error
-  const go = (page: string) => { setActive(page as Page); setMobileNav(false); setMoreOpen(false); window.scrollTo({ top: 0 }) }
-  useEffect(() => { if (!isMobile) { setMoreOpen(false); setSearchOpen(false) } else setMobileNav(false) }, [isMobile])
-  // Botão "voltar" do Android fecha o menu "Mais" em vez de sair do app.
+  /* ───────────── Navegação ───────────── */
+  useEffect(() => { if (mode === 'month') fin.lookAhead(period) }, [period, mode]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!profileMenu && !moreOpen) return
+    const out = (e: Event) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setProfileMenu(false) }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setProfileMenu(false); setMoreOpen(false) } }
+    document.addEventListener('pointerdown', out); document.addEventListener('keydown', key)
+    return () => { document.removeEventListener('pointerdown', out); document.removeEventListener('keydown', key) }
+  }, [profileMenu, moreOpen])
+  useEffect(() => { if (!isMobile) { setMoreOpen(false); setSearchOpen(false) } }, [isMobile])
+  // o lembrete de backup aparece só dentro do menu "Mais", ao lado do próprio backup
   useEffect(() => {
     if (!moreOpen) return
-    history.pushState({ finoraSheet: true }, '')
-    const close = () => setMoreOpen(false)
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
-    window.addEventListener('keydown', onKey)
-    window.addEventListener('popstate', close)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('popstate', close)
-      if (history.state?.finoraSheet) history.back()
-    }
+    void changesSinceBackup().then(c => { const n = c.created + c.updated + c.removed; setPending(n && c.total > 5 ? (lastBackupAt() ? plural(n, 'mudança nova', 'mudanças novas') : 'nunca feito') : '') }).catch(() => {})
   }, [moreOpen])
-  const showPeriod = !NO_PERIOD.includes(active)
-  const openReceipt = () => setModal({ type: 'receipt' })
-  // Gasto com comprovante abre o comprovante digital; os demais abrem o formulário comum.
-  const openTx = (tx: Transaction) => setModal(tx.receipt || tx.receipt_path ? { type: 'receipt', tx } : { type: 'tx', tx })
 
-  return <CategoriesProvider custom={fin.categories} save={fin.saveCategory}><div className={`app-shell ${isMobile ? 'is-mobile' : ''}`}>
-    {!isMobile && <aside className={`sidebar ${mobileNav ? 'open' : ''}`}>
-      <div className="brand"><img className="brand-logo" src={LOGO} alt="" width={40} height={40}/><div><strong>FINORA</strong><span>Gestão Financeira</span></div><button className="mobile-close icon-button" onClick={() => setMobileNav(false)} aria-label="Fechar menu"><X/></button></div>
-      <nav>{nav.map(([label, Icon]) => <button key={label} className={`nav-item ${active === label ? 'selected' : ''}`} onClick={() => go(label)}><Icon size={18}/><span>{label}</span></button>)}</nav>
-      <div className="upgrade-card"><Camera size={25}/><strong>Comprou algo?</strong><p>Tire uma foto do comprovante e o Finora lança o gasto para você.</p><button className="button primary" onClick={() => { openReceipt(); setMobileNav(false) }}>Enviar comprovante</button></div>
-      <div className="sidebar-foot">Finora • seus dados pertencem a você</div>
+  /* ───────────── Busca ───────────── */
+  const query = useDeferredValue(normText(search))
+  const found = useMemo(() => {
+    if (!query) return fin.items
+    return fin.items.filter(x => normText(`${x.description} ${x.category} ${x.merchant ?? ''} ${amountSearch(x.amount)}`).includes(query))
+  }, [fin.items, query])
+  const inPeriod = useMemo(() => found.filter(x => (mode === 'month' ? inMonth(x, period) : inYear(x, year, now))), [found, mode, period, year, now])
+  const visible = query && everywhere ? found : inPeriod
+  const clearSearch = () => { setSearch(''); setEverywhere(false); setSearchOpen(false) }
+  const searchField = (autoFocus = false) => <><Search size={18} aria-hidden="true"/><input type="search" autoFocus={autoFocus} value={search} onChange={e => { setSearch(e.target.value); if (!e.target.value) setEverywhere(false) }} placeholder="Buscar por nome, local, categoria ou valor" aria-label="Buscar lançamentos"/></>
+
+  /* ───────────── Janelas ───────────── */
+  const openNew = (defaults?: Partial<TransactionInput>, repeat?: Repeat['type']) => setDialog({ type: 'tx', defaults, repeat })
+  const openReceipt = () => setDialog({ type: 'receipt' })
+  const openImport = (cardId?: string) => setDialog({ type: 'import', cardId })
+  /** Gasto com comprovante abre o papel digital; os demais abrem o formulário comum. */
+  const openTx = (tx: Transaction) => setDialog(tx.receipt || tx.receipt_path ? { type: 'receipt', tx } : { type: 'tx', tx })
+  const closeDialog = () => setDialog(null)
+  const install = installPrompt ? () => { void installPrompt.prompt(); setInstallPrompt(null); setMoreOpen(false) } : null
+
+  if (!fin.profile) return <div className="boot"><img src={`${import.meta.env.BASE_URL}icon-192.png`} alt="" width={84} height={84}/><strong>{BRAND.name}</strong>
+    {fin.tabs === 'blocked' ? <p>O app está aberto em outra aba com uma versão antiga. Feche as outras abas para continuar.</p>
+      : fin.error ? <><p>{fin.error}</p><button onClick={() => void fin.reload()}>Tentar de novo</button></> : <p>Abrindo…</p>}
+  </div>
+
+  const own = fin.profiles.filter(p => !p.demo)
+  const navButton = (id: Page) => { const { icon: Icon, nav } = PAGES[id]; return <button key={id} className={`nav-item ${active === id ? 'selected' : ''}`} onClick={() => go(id)} aria-current={active === id ? 'page' : undefined}><Icon size={18}/><span>{nav}</span></button> }
+  const tab = (id: Page, on = active === id) => { const { icon: Icon, nav } = PAGES[id]; return <button className={on ? 'on' : ''} onClick={() => go(id)} aria-current={on ? 'page' : undefined}><Icon size={21}/><span>{nav}</span></button> }
+
+  return <FinanceProvider fin={fin}><CategoriesProvider custom={fin.categories} save={fin.saveCategory}><div className={`app-shell ${isMobile ? 'is-mobile' : ''}`}>
+    {!isMobile && <aside className="sidebar">
+      <div className="brand"><img className="brand-logo" src={LOGO} alt="" width={40} height={40}/><div><strong>{BRAND.name}</strong><span>{BRAND.tagline}</span></div></div>
+      <nav aria-label="Navegação principal">{NAV.map(navButton)}</nav>
+      <div className="upgrade-card"><Camera size={25}/><strong>Comprou algo?</strong><p>Fotografe o comprovante e o gasto entra sozinho.</p><button className="button primary" onClick={openReceipt}>Enviar comprovante</button></div>
     </aside>}
-    {mobileNav && !isMobile && <div className="nav-scrim" onClick={() => setMobileNav(false)} />}
 
     <main className="main">
       <header className="topbar">
-        {isMobile ? <div className="m-brand"><img className="brand-logo sm" src={LOGO} alt="" width={34} height={34}/><div><strong>{MOBILE_TITLES[active]}</strong><span>{showPeriod ? periodLabel : fin.profile?.name ?? 'Finora'}</span></div></div>
-          : <button className="mobile-menu icon-button" onClick={() => setMobileNav(true)} aria-label="Abrir menu"><Menu/></button>}
-        <div className={`search-box ${isMobile && !searchOpen ? 'collapsed' : ''}`}><Search size={18}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar por descrição, local ou categoria..." /></div>
+        {isMobile && <div className="m-brand"><img className="brand-logo sm" src={LOGO} alt="" width={34} height={34}/><div><h1>{page.short}</h1><span>{page.period ? periodLabel : fin.profile.name}</span></div></div>}
+        {!isMobile && page.period && <div className="search-box">{searchField()}</div>}
         <div className="top-actions">
-          {isMobile && <button className={`icon-button ${searchOpen || search ? 'on' : ''}`} onClick={() => { if (searchOpen) setSearch(''); setSearchOpen(v => !v) }} aria-label={searchOpen ? 'Fechar busca' : 'Buscar'}>{searchOpen ? <X size={18}/> : <Search size={18}/>}</button>}
-          {installPrompt && !isMobile && <button className="button secondary install-btn" onClick={() => { void installPrompt.prompt(); setInstallPrompt(null) }}><Smartphone size={15}/> Instalar app</button>}
+          {isMobile && page.period && <button className={`icon-button ${searchOpen || search ? 'on' : ''}`} onClick={() => (searchOpen || search ? clearSearch() : setSearchOpen(true))} aria-label={searchOpen || search ? 'Fechar busca' : 'Buscar'}>{searchOpen || search ? <X size={18}/> : <Search size={18}/>}</button>}
+          {install && !isMobile && <button className="button secondary install-btn" onClick={install}><Smartphone size={15}/> Instalar app</button>}
           <div className="profile-switch" ref={menuRef}>
-            <button className="profile" onClick={() => setProfileMenu(v => !v)} aria-haspopup="menu" aria-expanded={profileMenu}>
-              <div className="avatar"><ProfileIcon name={fin.profile?.emoji} size={18}/></div><div><strong>{fin.profile?.name ?? 'Minha conta'}</strong><span><i/> Perfil financeiro</span></div><ChevronDown size={15}/>
+            <button className="profile" onClick={() => setProfileMenu(v => !v)} aria-haspopup="menu" aria-expanded={profileMenu} aria-label={`Perfil ${fin.profile.name}. Trocar de perfil`}>
+              <span className="avatar"><ProfileIcon name={fin.profile.emoji} size={18}/></span>{!isMobile && <strong>{fin.profile.name}</strong>}<ChevronDown size={15}/>
             </button>
             {profileMenu && <div className="menu glass" role="menu">
               {fin.profiles.map(p => <button key={p.id} role="menuitem" onClick={() => { void fin.switchProfile(p.id); setProfileMenu(false) }}><ProfileIcon name={p.emoji} size={15}/>{p.name}{p.id === fin.profile?.id && <Check size={14}/>}</button>)}
               <hr/>
-              <button role="menuitem" onClick={() => { setModal({ type: 'profile' }); setProfileMenu(false) }}><Plus size={14}/> Novo perfil financeiro</button>
-              <button role="menuitem" onClick={() => { go('Configurações'); setProfileMenu(false) }}><Settings size={14}/> Gerenciar perfil</button>
+              <button role="menuitem" onClick={() => { setDialog({ type: 'profile' }); setProfileMenu(false) }}><Plus size={14}/> Novo perfil</button>
+              <button role="menuitem" onClick={() => go('Configurações')}><Settings size={14}/> Ajustar este perfil</button>
             </div>}
           </div>
         </div>
       </header>
+      {isMobile && page.period && (searchOpen || search) && <div className="m-search search-box">{searchField(true)}</div>}
 
-      {isMobile && searchOpen && <div className="m-search search-box"><Search size={17}/><input autoFocus value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar descrição, local ou categoria"/></div>}
-
-      <section className={`welcome-row ${isMobile ? 'compact' : ''}`}>
-        {!isMobile && <div><span className="eyebrow">{fin.profile ? fin.profile.name.toUpperCase() : 'VISÃO GERAL'}</span><h1>{TITLES[active]}</h1><p>{active === 'Backup' ? 'Todos os perfis, lançamentos, categorias e fotos.' : active === 'Categorias' ? 'Valem para todos os perfis.' : !showPeriod ? 'Ajuste seu perfil financeiro.' : `Período: ${periodLabel}`}</p></div>}
+      {(!isMobile || page.period) && <section className="welcome-row">
+        {!isMobile && <div><span className="eyebrow">{fin.profile.name}</span><h1>{page.title}</h1><p>{page.period ? periodLabel : page.text}</p></div>}
         <div className="toolbar">
-          {showPeriod && <>
-            <div className="seg" role="group" aria-label="Visão"><button className={mode === 'month' ? 'on' : ''} onClick={() => setMode('month')}>Mensal</button><button className={mode === 'year' ? 'on' : ''} onClick={() => setMode('year')}>Anual</button></div>
+          {page.period && <>
+            <div className="seg" role="group" aria-label="Visão"><button aria-pressed={mode === 'month'} className={mode === 'month' ? 'on' : ''} onClick={() => setMode('month')}>Mês</button><button aria-pressed={mode === 'year'} className={mode === 'year' ? 'on' : ''} onClick={() => setMode('year')}>Ano</button></div>
             <div className="period-nav">
-              <button className="icon-button" onClick={() => setPeriod(p => shiftMonth(p, mode === 'month' ? -1 : -12))} aria-label="Anterior"><ChevronLeft size={16}/></button>
-              {mode === 'month' ? <input type="month" value={period} onChange={e => e.target.value && setPeriod(e.target.value)} aria-label="Mês"/> : <span className="year-label">{year}</span>}
-              <button className="icon-button" onClick={() => setPeriod(p => shiftMonth(p, mode === 'month' ? 1 : 12))} aria-label="Próximo"><ChevronRight size={16}/></button>
+              <button className="icon-button" onClick={() => setPeriod(p => shiftMonth(p, mode === 'month' ? -1 : -12))} aria-label={mode === 'month' ? 'Mês anterior' : 'Ano anterior'}><ChevronLeft size={16}/></button>
+              {mode === 'month' ? <MonthPicker value={period} onChange={setPeriod}/> : <span className="year-label">{year}</span>}
+              <button className="icon-button" onClick={() => setPeriod(p => shiftMonth(p, mode === 'month' ? 1 : 12))} aria-label={mode === 'month' ? 'Próximo mês' : 'Próximo ano'}><ChevronRight size={16}/></button>
             </div>
           </>}
           {!isMobile && <>
-            <button className="button secondary hide-sm" onClick={() => setModal({ type: 'import' })}><FileUp size={16}/> Importar</button>
+            <button className="button secondary" onClick={() => openImport()}><FileUp size={16}/> Importar</button>
             <button className="button secondary" onClick={openReceipt}><Camera size={16}/> Comprovante</button>
-            <button className="button primary add-button" onClick={() => setModal({ type: 'tx' })}><Plus size={17}/> Lançamento</button>
+            <button className="button primary" onClick={() => openNew()}><Plus size={17}/> Lançamento</button>
           </>}
         </div>
-      </section>
+      </section>}
+      {isMobile && (active === 'Contas' || active === 'Cartões') && <nav className="section-tabs" aria-label="Contas e cartões">{(['Contas', 'Cartões'] as Page[]).map(id => <button key={id} className={active === id ? 'active' : ''} aria-current={active === id ? 'page' : undefined} onClick={() => go(id)}>{id === 'Contas' ? 'A vencer e fixas' : 'Cartões e faturas'}</button>)}</nav>}
 
-      {error && <div className="notice error"><CircleAlert size={18}/><div><strong>Algo deu errado.</strong><span>{error}</span></div><button className="icon-button" onClick={() => { fin.setError(''); void fin.reload() }} aria-label="Tentar de novo"><RefreshCw size={17}/></button></div>}
-      {search && <div className="notice neutral"><Search size={16}/><div><span>{visibleItems.length} resultado(s) para “{search}” no período · {searchedAll.length} no total</span></div><button className="text-button" onClick={() => setSearch('')}>Limpar</button></div>}
+      {fin.profile.demo && <div className="notice neutral demo"><FlaskConical size={16}/><div><span>Você está vendo <b>dados de exemplo</b>.{!isMobile && ' Mexa à vontade: nada aqui se mistura com os seus.'}</span></div><button className={isMobile ? 'text-button' : 'button secondary'} onClick={() => void fin.leaveDemo()}>{isMobile ? 'Sair' : 'Sair do exemplo'}</button></div>}
+      {fin.tabs && <div className="notice error" role="alert"><CircleAlert size={18}/><div><span>{fin.tabs === 'blocked' ? 'O app está aberto em outra aba com uma versão antiga. Feche as outras abas.' : 'Esta aba ficou com uma versão antiga do app.'}</span></div>{fin.tabs === 'outdated' && <button className="button secondary" onClick={() => location.reload()}>Recarregar</button>}</div>}
+      {fin.error && <div className="notice error" role="alert"><CircleAlert size={18}/><div><span>{fin.error}</span></div><button className="icon-button" onClick={() => void fin.reload()} aria-label="Tentar de novo"><RefreshCw size={17}/></button></div>}
+      {query && page.period && <div className="notice neutral" role="status"><Search size={16}/><div><span>{everywhere ? plural(found.length, 'resultado em todo o histórico', 'resultados em todo o histórico') : `${plural(inPeriod.length, 'resultado', 'resultados')} neste período${found.length > inPeriod.length ? `, ${found.length} no total` : ''}`}</span></div>
+        {!everywhere && found.length > inPeriod.length && <button className="text-button" onClick={() => { setEverywhere(true); if (active !== 'Comprovantes') setActive('Movimentações') }}>Ver todos</button>}{!isMobile && <button className="text-button" onClick={clearSearch}>Limpar</button>}</div>}
 
-      {active === 'Dashboard' && <Dashboard items={searchedAll} profile={fin.profile} period={period} mode={mode} loading={fin.loading} showBalance={showBalance} onToggleBalance={() => setShowBalance(v => !v)} onNew={() => setModal({ type: 'tx' })} onReceipt={openReceipt} onImport={() => setModal({ type: 'import' })} onEdit={openTx} onGo={go} compact={isMobile}/>}
-      {active === 'Movimentações' && <TransactionsView items={visibleItems} periodLabel={periodLabel} onEdit={openTx} onTogglePaid={tx => void fin.togglePaid(tx)} onNew={() => setModal({ type: 'tx' })} compact={isMobile}/>}
-      {active === 'Comprovantes' && <ReceiptsView items={visibleItems} onEdit={openTx} onReceipt={openReceipt}/>}
-      {active === 'Metas' && <GoalsView goals={fin.goals} onSave={fin.saveGoal} onDelete={fin.deleteGoal}/>}
-      {active === 'Relatórios' && <ReportView items={visibleItems} profile={fin.profile} periodLabel={periodLabel}/>}
-      {active === 'Categorias' && <CategoriesView items={fin.items} custom={fin.categories} onDelete={fin.deleteCategory}/>}
-      {active === 'Backup' && <BackupView/>}
-      {active === 'Configurações' && <SettingsView profile={fin.profile} canDelete={fin.profiles.length > 1} onUpdate={patch => fin.updateProfile(fin.profile!.id, patch)} onDelete={() => fin.deleteProfile(fin.profile!.id)}/>}
-
-      {!isMobile && <footer className="footer"><span>FINORA • Gestão Financeira</span><span>Seus dados pertencem a você.</span></footer>}
+      <ErrorBoundary area key={active}><Suspense fallback={<div className="page-wait" aria-hidden="true"/>}>
+        {active === 'Dashboard' && <Dashboard items={found} period={period} mode={mode} onNew={() => openNew()} onReceipt={openReceipt} onImport={() => openImport()} onEdit={openTx} onGo={go} compact={isMobile}/>}
+        {active === 'Movimentações' && <TransactionsView items={visible} periodLabel={query && everywhere ? 'Todo o histórico' : periodLabel} onEdit={openTx} onNew={() => openNew()} compact={isMobile}/>}
+        {active === 'Contas' && <BillsView onEdit={openTx} onNewFixed={() => openNew({ is_paid: false }, 'monthly')} onCards={() => go('Cartões')}/>}
+        {active === 'Cartões' && <CardsView onEdit={openTx} onNew={card_id => openNew({ kind: 'expense', method: 'credit', card_id })} onImport={openImport}/>}
+        {active === 'Metas' && <GoalsView/>}
+        {active === 'Comprovantes' && <ReceiptsView items={visible} onEdit={openTx} onReceipt={openReceipt}/>}
+        {active === 'Relatórios' && <ReportView items={visible} periodLabel={periodLabel} fileTag={mode === 'month' ? period : String(year)}/>}
+        {active === 'Categorias' && <CategoriesView/>}
+        {active === 'Backup' && <BackupView/>}
+        {active === 'Configurações' && <SettingsView onInstall={install}/>}
+      </Suspense></ErrorBoundary>
     </main>
 
     {isMobile && <nav className="tabbar" aria-label="Navegação principal">
-      <button className={active === 'Dashboard' ? 'on' : ''} onClick={() => go('Dashboard')} aria-current={active === 'Dashboard' ? 'page' : undefined}><LayoutDashboard size={21}/><span>Início</span></button>
-      <button className={active === 'Movimentações' ? 'on' : ''} onClick={() => go('Movimentações')} aria-current={active === 'Movimentações' ? 'page' : undefined}><ArrowLeftRight size={21}/><span>Lançamentos</span></button>
+      {tab('Dashboard')}{tab('Movimentações')}
       <button className="tab-camera" onClick={openReceipt} aria-label="Fotografar comprovante"><span><Camera size={24}/></span></button>
-      <button className={active === 'Comprovantes' ? 'on' : ''} onClick={() => go('Comprovantes')} aria-current={active === 'Comprovantes' ? 'page' : undefined}><ReceiptText size={21}/><span>Comprovantes</span></button>
-      <button className={MORE_PAGES.includes(active) || moreOpen ? 'on' : ''} onClick={() => setMoreOpen(v => !v)} aria-expanded={moreOpen} aria-haspopup="dialog"><Ellipsis size={21}/><span>Mais</span></button>
+      {tab('Contas', active === 'Contas' || active === 'Cartões')}
+      <button className={MORE.includes(active) || moreOpen ? 'on' : ''} onClick={() => setMoreOpen(v => !v)} aria-expanded={moreOpen} aria-haspopup="dialog"><Ellipsis size={21}/><span>Mais</span></button>
     </nav>}
-
     {isMobile && moreOpen && <>
       <div className="sheet-scrim" onClick={() => setMoreOpen(false)}/>
       <div className="sheet" role="dialog" aria-label="Mais opções">
         <i className="sheet-handle"/>
-        <span className="sheet-label">Registrar</span>
         <div className="sheet-actions">
-          <button onClick={() => { setMoreOpen(false); setModal({ type: 'tx' }) }}><span><Plus size={20}/></span>Novo lançamento</button>
-          <button onClick={() => { setMoreOpen(false); setModal({ type: 'import' }) }}><span><FileUp size={20}/></span>Importar extrato</button>
+          <button onClick={() => { setMoreOpen(false); openNew() }}><span><Plus size={20}/></span>Novo lançamento</button>
+          <button onClick={() => { setMoreOpen(false); openImport() }}><span><FileUp size={20}/></span>Importar extrato</button>
           <button onClick={() => { setMoreOpen(false); openReceipt() }}><span><Camera size={20}/></span>Foto do comprovante</button>
         </div>
-        <span className="sheet-label">Áreas</span>
         <div className="sheet-list">
-          {nav.filter(([l]) => MORE_PAGES.includes(l)).map(([label, Icon]) => <button key={label} className={active === label ? 'on' : ''} onClick={() => go(label)}><Icon size={19}/><span>{label === 'Backup' ? 'Fazer backup dos dados' : label}</span><ChevronRight size={16}/></button>)}
-          {installPrompt && <button onClick={() => { void installPrompt.prompt(); setInstallPrompt(null); setMoreOpen(false) }}><Smartphone size={19}/><span>Instalar app</span><ChevronRight size={16}/></button>}
+          {MORE.map(id => { const { icon: Icon, nav } = PAGES[id]; return <button key={id} className={active === id ? 'on' : ''} onClick={() => go(id)}><Icon size={19}/><span>{id === 'Backup' ? 'Fazer backup dos dados' : nav}</span>{id === 'Backup' && pending && <em>{pending}</em>}<ChevronRight size={16}/></button> })}
+          {install && <button onClick={install}><Smartphone size={19}/><span>Instalar no celular</span><ChevronRight size={16}/></button>}
+          {own.length > 0 && fin.profile.demo && <button onClick={() => { setMoreOpen(false); void fin.leaveDemo() }}><FlaskConical size={19}/><span>Sair do exemplo</span><ChevronRight size={16}/></button>}
         </div>
       </div>
     </>}
 
-    {modal?.type === 'tx' && <TransactionModal initial={modal.tx} defaults={modal.defaults} onClose={() => setModal(null)} onSave={fin.saveTransaction} onDelete={fin.deleteTransaction}/>}
-    {modal?.type === 'receipt' && <ReceiptModal existing={modal.tx} onClose={() => setModal(null)} onSave={fin.saveTransaction} onDelete={fin.deleteTransaction}/>}
-    {modal?.type === 'import' && <ImportModal onClose={() => setModal(null)} onImport={fin.insertMany}/>}
-    {modal?.type === 'profile' && <ProfileModal onClose={() => setModal(null)} onCreate={fin.createProfile}/>}
-  </div></CategoriesProvider>
+    <Suspense fallback={null}>
+      {dialog?.type === 'tx' && <TransactionModal key={dialog.tx?.id ?? 'novo'} initial={dialog.tx} defaults={dialog.defaults} repeat={dialog.repeat} onClose={closeDialog}/>}
+      {dialog?.type === 'receipt' && <ReceiptModal key={dialog.tx?.id ?? 'nova'} existing={dialog.tx} shared={dialog.shared} onClose={closeDialog} onEditTx={tx => setDialog({ type: 'tx', tx })}/>}
+      {dialog?.type === 'import' && <ImportModal cardId={dialog.cardId} onClose={closeDialog}/>}
+      {dialog?.type === 'profile' && <ProfileModal onClose={closeDialog}/>}
+    </Suspense>
+  </div></CategoriesProvider></FinanceProvider>
 }

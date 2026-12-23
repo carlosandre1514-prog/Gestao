@@ -12,7 +12,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   // Guarda também a versão anterior: uma aba que ficou aberta continua achando os arquivos dela.
   event.waitUntil(caches.keys().then(keys => {
-    const app = keys.filter(k => k.startsWith('finora-') && !k.startsWith('finora-ocr-') && k !== CACHE)
+    const app = keys.filter(k => /^finora-[0-9a-f]{12}$/.test(k) && k !== CACHE)
     const old = [...app.slice(0, -1), ...keys.filter(k => k.startsWith('finora-ocr-') && k !== OCR)]
     return Promise.all(old.map(k => caches.delete(k)))
   }).then(() => self.clients.claim()))
@@ -45,8 +45,16 @@ async function asset(req) {
   return res
 }
 
+/** Imagem compartilhada por outro app (banco, galeria): guarda e abre o leitor de comprovantes. */
+async function shared(req) {
+  const file = (await req.formData()).get('foto')
+  if (file && file.size) await (await caches.open('finora-compartilhado')).put(url('compartilhado'), new Response(file, { headers: { 'Content-Type': file.type || 'image/jpeg' } }))
+  return Response.redirect(url('?acao=compartilhado'), 303)
+}
+
 self.addEventListener('fetch', event => {
   const req = event.request
+  if (req.method === 'POST' && req.url === url('compartilhar')) { event.respondWith(shared(req)); return }
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return
   if (req.mode === 'navigate') {
     // só a tela do app abre sem internet; páginas soltas (termos, vendas) vêm da rede ou da cópia delas

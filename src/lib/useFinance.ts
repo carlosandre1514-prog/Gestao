@@ -74,8 +74,8 @@ export function useFinance() {
     startDemo: async () => { await store.loadDemo(); await switchProfile(store.DEMO_ID) },
     leaveDemo: async () => { await store.deleteProfile(store.DEMO_ID); localStorage.removeItem(ACTIVE_KEY); await refresh() },
 
-    saveTransaction: (input: TransactionInput, id?: string, opts: { repeat?: store.Repeat; scope?: store.Scope } = {}) =>
-      run(id ? store.updateTransaction(need(), id, input, opts.scope, opts.repeat) : store.createTransaction(need(), input, opts.repeat)),
+    saveTransaction: (input: TransactionInput, id?: string, opts: { repeat?: store.Repeat; scope?: store.Scope; photo?: Blob | null } = {}) =>
+      run(id ? store.updateTransaction(need(), id, input, opts.scope, opts.repeat, opts.photo) : store.createTransaction(need(), input, opts.repeat, opts.photo)),
     deleteTransaction: (t: Transaction, scope?: store.Scope) => run(store.deleteTransaction(t, scope, { tombstones: need() !== store.DEMO_ID })),
     setPaid: (t: Transaction, paid: boolean, day?: string) => {
       setData(d => ({ ...d, items: d.items.map(x => (x.id === t.id ? { ...x, is_paid: paid } : x)) })) // resposta imediata ao toque

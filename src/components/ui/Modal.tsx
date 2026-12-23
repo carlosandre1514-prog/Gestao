@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { useBack } from '../../lib/backStack'
+import { toastBus } from './toastBus'
 
 type Props = {
   eyebrow?: string
@@ -25,12 +26,15 @@ export default function Modal({ eyebrow, title, className = '', busy, onClose, o
   useBack(true, close)
 
   useEffect(() => {
+    toastBus.dismiss()
     const before = document.activeElement as HTMLElement | null
     if (!box.current?.contains(document.activeElement)) box.current?.focus({ preventScroll: true })
     document.body.classList.add('modal-open')
     return () => {
       if (document.querySelectorAll('.modal-backdrop').length <= 1) document.body.classList.remove('modal-open')
       before?.focus?.({ preventScroll: true })
+      // quem abriu esta janela pode estar desativado: o foco vai para a janela de baixo, senão Esc e Tab param de funcionar nela
+      if (document.activeElement === document.body) [...document.querySelectorAll<HTMLElement>('.modal')].pop()?.focus({ preventScroll: true })
     }
   }, [])
 

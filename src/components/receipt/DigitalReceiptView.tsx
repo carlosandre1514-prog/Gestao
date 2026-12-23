@@ -1,4 +1,5 @@
 import type { DigitalReceipt } from '../../types'
+import { BRAND } from '../../brand'
 import { fmtDate } from '../../lib/finance'
 
 const brl = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -52,7 +53,7 @@ export default function DigitalReceiptView({ r, compact = false, createdAt }: { 
       {!compact && <>
         <div className="paper-rule"/>
         <div className="paper-barcode" aria-hidden="true"/>
-        <div className="paper-center tiny">Reprodução digital feita pelo Finora a partir da foto{createdAt ? ` em ${new Date(createdAt).toLocaleDateString('pt-BR')}` : ''}.<br/>Para controle pessoal — não substitui o documento fiscal.</div>
+        <div className="paper-center tiny">Reprodução digital feita pelo {BRAND.name} a partir da foto{createdAt ? ` em ${new Date(createdAt).toLocaleDateString('pt-BR')}` : ''}.<br/>Para controle pessoal. Não substitui o documento fiscal.</div>
       </>}
     </div>
   </div>
