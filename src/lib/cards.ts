@@ -1,0 +1,68 @@
+import type { Card, Transaction } from '../types'
+import { addDays, cents, dayIn, shiftMonth } from './finance'
+
+type Cycle = Pick<Card, 'closing_day' | 'due_day'>
+
+/**
+ * Mês da fatura (o mês em que ela VENCE) para uma compra feita nesta data.
+ * A compra feita no próprio dia do fechamento já entra na fatura seguinte.
+ */
+export function invoiceMonthFor(date: string, card: Cycle) {
+  const ym = date.slice(0, 7)
+  const closes = date < dayIn(ym, card.closing_day) ? ym : shiftMonth(ym, 1)
+  return card.due_day > card.closing_day ? closes : shiftMonth(closes, 1)
+}
+export const invoiceDue = (card: Cycle, invoice: string) => dayIn(invoice, card.due_day)
+export const invoiceClosing = (card: Cycle, invoice: string) => dayIn(card.due_day > card.closing_day ? invoice : shiftMonth(invoice, -1), card.closing_day)
+/** Fatura que está recebendo compras hoje. */
+export const openInvoice = (card: Cycle, today: string) => invoiceMonthFor(today, card)
+
+export type InvoiceStatus = 'aberta' | 'fechada' | 'vencida' | 'paga' | 'futura' | 'vazia'
+export interface Invoice {
+  month: string
+  items: Transaction[]
+  /** Compras menos estornos. */
+  total: number
+  /** Quanto ainda falta pagar. */
+  open: number
+  due: string
+  closing: string
+  status: InvoiceStatus
+}
+
+const signed = (t: Transaction) => (t.kind === 'expense' ? 1 : -1) * cents(t.amount)
+
+export function invoiceOf(card: Card, items: Transaction[], month: string, today: string): Invoice {
+  const list = items.filter(t => t.card_id === card.id && t.invoice_month === month)
+  const total = list.reduce((s, t) => s + signed(t), 0) / 100
+  const open = list.filter(t => !t.is_paid).reduce((s, t) => s + signed(t), 0) / 100
+  const due = invoiceDue(card, month), closing = invoiceClosing(card, month)
+  const status: InvoiceStatus = list.length === 0 ? 'vazia'
+    : list.every(t => t.is_paid) ? 'paga'
+    : today > due ? 'vencida'
+    : today >= closing ? 'fechada'
+    : month === openInvoice(card, today) ? 'aberta' : 'futura'
+  return { month, items: list, total, open, due, closing, status }
+}
+
+export const invoiceMonths = (card: Card, items: Transaction[]) =>
+  [...new Set(items.filter(t => t.card_id === card.id && t.invoice_month).map(t => t.invoice_month!))].sort()
+
+/** Limite comprometido: tudo o que ainda não foi pago, inclusive parcelas futuras. */
+export const usedLimit = (card: Card, items: Transaction[]) =>
+  Math.max(0, items.filter(t => t.card_id === card.id && !t.is_paid).reduce((s, t) => s + signed(t), 0) / 100)
+
+/** Fatura que a pessoa precisa olhar agora: a mais antiga em aberto que já fechou; senão, a atual. */
+export function currentInvoice(card: Card, items: Transaction[], today: string): Invoice {
+  const pending = invoiceMonths(card, items).map(m => invoiceOf(card, items, m, today)).find(i => i.status === 'vencida' || i.status === 'fechada')
+  return pending ?? invoiceOf(card, items, openInvoice(card, today), today)
+}
+
+/** Melhor dia para comprar: o do fechamento, quando a compra já vai para a fatura seguinte. */
+export const bestBuyDay = (card: Cycle, today: string) => {
+  const c = dayIn(today.slice(0, 7), card.closing_day)
+  return c >= today ? c : dayIn(shiftMonth(today.slice(0, 7), 1), card.closing_day)
+}
+export const daysUntil = (from: string, to: string) => { let n = 0; for (let d = from; d < to; d = addDays(d, 1)) n++; return n }
+
+export const INVOICE_LABEL: Record<InvoiceStatus, string> = { aberta: 'Aberta', fechada: 'Fechada, a pagar', vencida: 'Vencida', paga: 'Paga', futura: 'Futura', vazia: 'Sem compras' }

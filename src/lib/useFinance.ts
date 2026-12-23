@@ -1,169 +1,100 @@
-import { useCallback, useEffect, useState } from 'react'
-import { db, deleteReceipt, markDeleted, newId, nowIso, requestPersistence } from './db'
-import type { Category, FinanceProfile, Goal, Transaction, TransactionInput, TransactionKind } from '../types'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { onDbEvent, requestPersistence, storageError } from './db'
+import * as store from './store'
+import { todayLocal } from './finance'
+import type { Budget, Card, Category, FinanceProfile, Goal, Recurrence, Transaction, TransactionInput, TransactionKind } from '../types'
 
 const ACTIVE_KEY = 'finora.activeProfile'
+const EMPTY: store.ProfileData = { items: [], goals: [], recurrences: [], cards: [], budgets: [] }
 
-const byDateDesc = (a: Transaction, b: Transaction) =>
-  b.occurred_on.localeCompare(a.occurred_on) || (b.occurred_time ?? '').localeCompare(a.occurred_time ?? '') || b.created_at.localeCompare(a.created_at)
-
-/** Lê e grava tudo no banco interno do aparelho (IndexedDB). */
+/** Estado da tela sobre os dados do aparelho. As regras de gravação ficam em lib/store.ts. */
 export function useFinance() {
   const [profiles, setProfiles] = useState<FinanceProfile[]>([])
   const [activeId, setActiveIdState] = useState<string | null>(() => localStorage.getItem(ACTIVE_KEY))
-  const [items, setItems] = useState<Transaction[]>([])
-  const [goals, setGoals] = useState<Goal[]>([])
+  const [data, setData] = useState<store.ProfileData>(EMPTY)
   const [categories, setCategories] = useState<Category[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  /** Outra aba com versão antiga impede a atualização (blocked) ou esta aba ficou velha (outdated). */
+  const [tabs, setTabs] = useState<'blocked' | 'outdated' | null>(null)
+  const horizon = useRef<string>()
+  const loadedOn = useRef('')
 
-  const setActiveId = (id: string) => { localStorage.setItem(ACTIVE_KEY, id); setActiveIdState(id) }
-
-  const loadData = useCallback(async (profileId: string) => {
-    const d = await db()
-    const [tx, gl] = await Promise.all([d.getAllFromIndex('transactions', 'by_profile', profileId), d.getAllFromIndex('goals', 'by_profile', profileId)])
-    setItems(tx.sort(byDateDesc))
-    setGoals(gl.sort((a, b) => a.created_at.localeCompare(b.created_at)))
+  const refresh = useCallback(async () => {
+    const list = await store.loadProfiles()
+    const chosen = list.find(p => p.id === localStorage.getItem(ACTIVE_KEY))?.id ?? list[0].id
+    const [d, c] = await Promise.all([store.loadProfile(chosen, horizon.current), store.loadCategories()])
+    localStorage.setItem(ACTIVE_KEY, chosen)
+    loadedOn.current = todayLocal()
+    setProfiles(list); setActiveIdState(chosen); setData(d); setCategories(c)
   }, [])
 
   const reload = useCallback(async () => {
     setLoading(true); setError('')
-    try {
-      void requestPersistence()
-      const d = await db()
-      let list = await d.getAll('profiles')
-      if (!list.length) {
-        const first: FinanceProfile = { id: newId(), name: 'Pessoal', emoji: 'casa', opening_balance: 0, monthly_goal: 0, created_at: nowIso() }
-        await d.put('profiles', first)
-        list = [first]
-      }
-      list.sort((a, b) => a.created_at.localeCompare(b.created_at))
-      setCategories((await d.getAll('categories')).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')))
-      setProfiles(list)
-      const chosen = list.find(p => p.id === localStorage.getItem(ACTIVE_KEY))?.id ?? list[0].id
-      setActiveId(chosen)
-      await loadData(chosen)
-    } catch (e) { setError((e as Error).message || 'Não foi possível abrir os dados do aparelho.') }
+    try { await refresh(); void requestPersistence().catch(() => false) } catch (e) { setError(storageError(e)) }
     setLoading(false)
-  }, [loadData])
+  }, [refresh])
 
   useEffect(() => { void reload() }, [reload])
+  useEffect(() => {
+    const off = onDbEvent(e => { if (e === 'changed') void refresh().catch(() => {}); else setTabs(e) })
+    // app que ficou aberto de um dia para o outro: atualiza vencimentos e contas fixas ao voltar
+    const onShow = () => { if (document.visibilityState === 'visible' && loadedOn.current && loadedOn.current !== todayLocal()) void refresh().catch(() => {}) }
+    document.addEventListener('visibilitychange', onShow)
+    return () => { off(); document.removeEventListener('visibilitychange', onShow) }
+  }, [refresh])
 
-  async function switchProfile(id: string) {
-    setActiveId(id)
-    await loadData(id)
-  }
-  function need() {
-    if (!activeId) throw new Error('Nenhum perfil selecionado.')
-    return activeId
-  }
-  const refresh = async () => { if (activeId) await loadData(activeId) }
-
-  async function saveTransaction(data: TransactionInput, id?: string) {
-    const profileId = need()
-    const d = await db()
-    const prev = id ? await d.get('transactions', id) : undefined
-    const at = nowIso()
-    await d.put('transactions', { ...data, id: id ?? newId(), profile_id: prev?.profile_id ?? profileId, created_at: prev?.created_at ?? at, updated_at: at })
+  /** Executa uma ação, recarrega a tela e devolve o "desfazer" já ligado à tela. */
+  const run = useCallback(async (action: Promise<store.Undo>): Promise<store.Undo> => {
+    let undo: store.Undo
+    try { undo = await action } catch (e) { throw new Error(storageError(e)) }
     await refresh()
-  }
-  async function insertMany(rows: TransactionInput[]) {
-    const profileId = need()
-    const tx = (await db()).transaction('transactions', 'readwrite')
-    const at = nowIso()
-    for (const r of rows) await tx.store.put({ ...r, id: newId(), profile_id: profileId, created_at: at, updated_at: at })
-    await tx.done
-    await refresh()
-  }
-  async function deleteTransaction(t: Transaction) {
-    await (await db()).delete('transactions', t.id)
-    await markDeleted('transactions', [t.id])
-    if (t.receipt_path) await deleteReceipt(t.receipt_path)
-    await refresh()
-  }
-  async function togglePaid(t: Transaction) {
-    const next = { ...t, is_paid: !t.is_paid, updated_at: nowIso() }
-    setItems(list => list.map(x => (x.id === t.id ? next : x)))
-    await (await db()).put('transactions', next)
-  }
+    return async () => { await undo(); await refresh() }
+  }, [refresh])
+  const need = () => { if (!activeId) throw new Error('Nenhum perfil selecionado.'); return activeId }
 
-  async function createProfile(name: string, emoji: string) {
-    const at = nowIso()
-    const p: FinanceProfile = { id: newId(), name, emoji, opening_balance: 0, monthly_goal: 0, created_at: at, updated_at: at }
-    await (await db()).put('profiles', p)
-    setProfiles(list => [...list, p])
-    await switchProfile(p.id)
-  }
-  async function updateProfile(id: string, patch: Partial<Pick<FinanceProfile, 'name' | 'emoji' | 'opening_balance' | 'monthly_goal'>>) {
-    const d = await db()
-    const cur = await d.get('profiles', id)
-    if (!cur) return
-    const next = { ...cur, ...patch, updated_at: nowIso() }
-    await d.put('profiles', next)
-    setProfiles(list => list.map(p => (p.id === id ? next : p)))
-  }
-  async function deleteProfile(id: string) {
-    if (profiles.length <= 1) throw new Error('Mantenha pelo menos um perfil.')
-    const d = await db()
-    const [txs, gls] = await Promise.all([d.getAllFromIndex('transactions', 'by_profile', id), d.getAllFromIndex('goals', 'by_profile', id)])
-    for (const t of txs) { await d.delete('transactions', t.id); if (t.receipt_path) await deleteReceipt(t.receipt_path) }
-    for (const g of gls) await d.delete('goals', g.id)
-    await d.delete('profiles', id)
-    await markDeleted('transactions', txs.map(t => t.id))
-    await markDeleted('goals', gls.map(g => g.id))
-    await markDeleted('profiles', [id])
-    const rest = profiles.filter(p => p.id !== id)
-    setProfiles(rest)
-    await switchProfile(rest[0].id)
-  }
+  /** Ao navegar para um mês distante, as contas fixas já aparecem lá. */
+  const lookAhead = useCallback((month: string) => {
+    if (horizon.current && month <= horizon.current) return
+    horizon.current = month
+    void refresh().catch(() => {})
+  }, [refresh])
 
-  async function saveGoal(data: { name: string; target: number; saved: number; deadline: string | null }, id?: string) {
-    const profileId = need()
-    const d = await db()
-    const prev = id ? await d.get('goals', id) : undefined
-    const at = nowIso()
-    await d.put('goals', { ...data, id: id ?? newId(), profile_id: prev?.profile_id ?? profileId, created_at: prev?.created_at ?? at, updated_at: at })
-    await refresh()
-  }
-  async function deleteGoal(id: string) {
-    await (await db()).delete('goals', id)
-    await markDeleted('goals', [id])
-    await refresh()
-  }
+  async function switchProfile(id: string) { localStorage.setItem(ACTIVE_KEY, id); await refresh() }
 
-  /* ── Categorias personalizadas (valem para todos os perfis) ── */
-  const loadCategories = async () => setCategories((await (await db()).getAll('categories')).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')))
-  async function saveCategory(data: { name: string; kind: TransactionKind; color: string }, id?: string) {
-    const name = data.name.trim().replace(/\s+/g, ' ')
-    if (!name) throw new Error('Dê um nome para a categoria.')
-    const d = await db()
-    const all = await d.getAll('categories')
-    if (all.some(c => c.id !== id && c.kind === data.kind && c.name.toLowerCase() === name.toLowerCase())) throw new Error('Já existe uma categoria com esse nome.')
-    const prev = id ? all.find(c => c.id === id) : undefined
-    const at = nowIso()
-    const cat: Category = { id: id ?? newId(), name, kind: data.kind, color: data.color, created_at: prev?.created_at ?? at, updated_at: at }
-    await d.put('categories', cat)
-    // renomeou: os lançamentos acompanham o novo nome
-    if (prev && prev.name !== name) {
-      const tx = d.transaction('transactions', 'readwrite')
-      for (const t of await tx.store.getAll()) if (t.kind === prev.kind && t.category === prev.name) await tx.store.put({ ...t, category: name, updated_at: at })
-      await tx.done
-      await refresh()
-    }
-    await loadCategories()
-    return cat
-  }
-  async function deleteCategory(c: Category) {
-    await (await db()).delete('categories', c.id)
-    await markDeleted('categories', [c.id])
-    await loadCategories()
-  }
-
-  const profile = profiles.find(p => p.id === activeId) ?? null
   return {
-    profiles, profile, items, goals, categories, saveCategory, deleteCategory, loading, error, setError, reload,
-    switchProfile, createProfile, updateProfile, deleteProfile,
-    saveTransaction, insertMany, deleteTransaction, togglePaid, saveGoal, deleteGoal,
+    profiles, profile: profiles.find(p => p.id === activeId) ?? null, categories, ...data,
+    loading, error, setError, tabs, reload, refresh, lookAhead, switchProfile,
+    createProfile: async (name: string, emoji: string) => switchProfile(await store.createProfile(name, emoji)),
+    updateProfile: async (id: string, patch: Partial<Pick<FinanceProfile, 'name' | 'emoji' | 'opening_balance' | 'monthly_goal'>>) => { await run(store.updateProfile(id, patch)) },
+    deleteProfile: async (id: string) => {
+      if (profiles.filter(p => !p.demo && p.id !== id).length === 0) throw new Error('Mantenha pelo menos um perfil.')
+      await store.deleteProfile(id); localStorage.removeItem(ACTIVE_KEY); await refresh()
+    },
+    startDemo: async () => { await store.loadDemo(); await switchProfile(store.DEMO_ID) },
+    leaveDemo: async () => { await store.deleteProfile(store.DEMO_ID); localStorage.removeItem(ACTIVE_KEY); await refresh() },
+
+    saveTransaction: (input: TransactionInput, id?: string, opts: { repeat?: store.Repeat; scope?: store.Scope } = {}) =>
+      run(id ? store.updateTransaction(need(), id, input, opts.scope, opts.repeat) : store.createTransaction(need(), input, opts.repeat)),
+    deleteTransaction: (t: Transaction, scope?: store.Scope) => run(store.deleteTransaction(t, scope, { tombstones: need() !== store.DEMO_ID })),
+    setPaid: (t: Transaction, paid: boolean, day?: string) => {
+      setData(d => ({ ...d, items: d.items.map(x => (x.id === t.id ? { ...x, is_paid: paid } : x)) })) // resposta imediata ao toque
+      return run(store.setPaid(t, paid, day))
+    },
+    importRows: (plan: store.ImportPlan) => run(store.importRows(need(), plan)),
+    stopRecurrence: (r: Recurrence, lastMonth?: string) => run(store.stopRecurrence(r.id, lastMonth)),
+
+    saveCard: async (input: store.CardInput, id?: string): Promise<Card> => { const c = await store.saveCard(need(), input, id); await refresh(); return c },
+    deleteCard: (c: Card) => run(store.deleteCard(c)),
+    payInvoice: (c: Card, month: string, day?: string) => run(store.payInvoice(c, month, day)),
+    reopenInvoice: (c: Card, month: string) => run(store.reopenInvoice(c, month)),
+
+    saveGoal: async (input: store.GoalInput, id?: string) => { await run(store.saveGoal(need(), input, id)) },
+    deleteGoal: (g: Goal) => run(store.deleteGoal(g.id)),
+    saveBudget: async (category: string, amount: number) => { await run(store.saveBudget(need(), category, amount)) },
+    deleteBudget: (b: Budget) => run(store.deleteBudget(b.id)),
+    saveCategory: async (input: { name: string; kind: TransactionKind; color: string }, id?: string) => { const c = await store.saveCategory(input, id); await refresh(); return c },
+    deleteCategory: (c: Category) => run(store.deleteCategory(c)),
   }
 }
 export type Finance = ReturnType<typeof useFinance>
