@@ -7,8 +7,11 @@ import type { Budget, Card, Category, FinanceProfile, Goal, Recurrence, Transact
 const ACTIVE_KEY = 'finora.activeProfile'
 const EMPTY: store.ProfileData = { items: [], goals: [], recurrences: [], cards: [], budgets: [] }
 
-/** Estado da tela sobre os dados do aparelho. As regras de gravação ficam em lib/store.ts. */
-export function useFinance() {
+/**
+ * Estado da tela sobre os dados do aparelho. As regras de gravação ficam em lib/store.ts.
+ * `lock` guarda o motivo quando o app está só para consulta (teste ou plano terminado); vazio = liberado.
+ */
+export function useFinance(lock?: { current: string }) {
   const [profiles, setProfiles] = useState<FinanceProfile[]>([])
   const [activeId, setActiveIdState] = useState<string | null>(() => localStorage.getItem(ACTIVE_KEY))
   const [data, setData] = useState<store.ProfileData>(EMPTY)
@@ -44,13 +47,16 @@ export function useFinance() {
     return () => { off(); document.removeEventListener('visibilitychange', onShow) }
   }, [refresh])
 
+  /** Só consulta? O perfil de exemplo continua liberado para brincar. */
+  const guard = () => { if (lock?.current && activeId !== store.DEMO_ID) throw new Error(lock.current) }
   /** Executa uma ação, recarrega a tela e devolve o "desfazer" já ligado à tela. */
-  const run = useCallback(async (action: Promise<store.Undo>): Promise<store.Undo> => {
+  const run = async (action: () => Promise<store.Undo>): Promise<store.Undo> => {
+    guard()
     let undo: store.Undo
-    try { undo = await action } catch (e) { throw new Error(storageError(e)) }
+    try { undo = await action() } catch (e) { throw new Error(storageError(e)) }
     await refresh()
     return async () => { await undo(); await refresh() }
-  }, [refresh])
+  }
   const need = () => { if (!activeId) throw new Error('Nenhum perfil selecionado.'); return activeId }
 
   /** Ao navegar para um mês distante, as contas fixas já aparecem lá. */
@@ -65,8 +71,8 @@ export function useFinance() {
   return {
     profiles, profile: profiles.find(p => p.id === activeId) ?? null, categories, ...data,
     loading, error, setError, tabs, reload, refresh, lookAhead, switchProfile,
-    createProfile: async (name: string, emoji: string) => switchProfile(await store.createProfile(name, emoji)),
-    updateProfile: async (id: string, patch: Partial<Pick<FinanceProfile, 'name' | 'emoji' | 'opening_balance' | 'monthly_goal'>>) => { await run(store.updateProfile(id, patch)) },
+    createProfile: async (name: string, emoji: string) => { guard(); await switchProfile(await store.createProfile(name, emoji)) },
+    updateProfile: async (id: string, patch: Partial<Pick<FinanceProfile, 'name' | 'emoji' | 'opening_balance' | 'monthly_goal'>>) => { await run(() => store.updateProfile(id, patch)) },
     deleteProfile: async (id: string) => {
       if (profiles.filter(p => !p.demo && p.id !== id).length === 0) throw new Error('Mantenha pelo menos um perfil.')
       await store.deleteProfile(id); localStorage.removeItem(ACTIVE_KEY); await refresh()
@@ -75,26 +81,27 @@ export function useFinance() {
     leaveDemo: async () => { await store.deleteProfile(store.DEMO_ID); localStorage.removeItem(ACTIVE_KEY); await refresh() },
 
     saveTransaction: (input: TransactionInput, id?: string, opts: { repeat?: store.Repeat; scope?: store.Scope; photo?: Blob | null } = {}) =>
-      run(id ? store.updateTransaction(need(), id, input, opts.scope, opts.repeat, opts.photo) : store.createTransaction(need(), input, opts.repeat, opts.photo)),
-    deleteTransaction: (t: Transaction, scope?: store.Scope) => run(store.deleteTransaction(t, scope, { tombstones: need() !== store.DEMO_ID })),
-    setPaid: (t: Transaction, paid: boolean, day?: string) => {
+      run(() => (id ? store.updateTransaction(need(), id, input, opts.scope, opts.repeat, opts.photo) : store.createTransaction(need(), input, opts.repeat, opts.photo))),
+    deleteTransaction: (t: Transaction, scope?: store.Scope) => run(() => store.deleteTransaction(t, scope, { tombstones: need() !== store.DEMO_ID })),
+    setPaid: async (t: Transaction, paid: boolean, day?: string) => {
+      guard()
       setData(d => ({ ...d, items: d.items.map(x => (x.id === t.id ? { ...x, is_paid: paid } : x)) })) // resposta imediata ao toque
-      return run(store.setPaid(t, paid, day))
+      return run(() => store.setPaid(t, paid, day))
     },
-    importRows: (plan: store.ImportPlan) => run(store.importRows(need(), plan)),
-    stopRecurrence: (r: Recurrence, lastMonth?: string) => run(store.stopRecurrence(r.id, lastMonth)),
+    importRows: (plan: store.ImportPlan) => run(() => store.importRows(need(), plan)),
+    stopRecurrence: (r: Recurrence, lastMonth?: string) => run(() => store.stopRecurrence(r.id, lastMonth)),
 
-    saveCard: async (input: store.CardInput, id?: string): Promise<Card> => { const c = await store.saveCard(need(), input, id); await refresh(); return c },
-    deleteCard: (c: Card) => run(store.deleteCard(c)),
-    payInvoice: (c: Card, month: string, day?: string) => run(store.payInvoice(c, month, day)),
-    reopenInvoice: (c: Card, month: string) => run(store.reopenInvoice(c, month)),
+    saveCard: async (input: store.CardInput, id?: string): Promise<Card> => { guard(); const c = await store.saveCard(need(), input, id); await refresh(); return c },
+    deleteCard: (c: Card) => run(() => store.deleteCard(c)),
+    payInvoice: (c: Card, month: string, day?: string) => run(() => store.payInvoice(c, month, day)),
+    reopenInvoice: (c: Card, month: string) => run(() => store.reopenInvoice(c, month)),
 
-    saveGoal: async (input: store.GoalInput, id?: string) => { await run(store.saveGoal(need(), input, id)) },
-    deleteGoal: (g: Goal) => run(store.deleteGoal(g.id)),
-    saveBudget: async (category: string, amount: number) => { await run(store.saveBudget(need(), category, amount)) },
-    deleteBudget: (b: Budget) => run(store.deleteBudget(b.id)),
-    saveCategory: async (input: { name: string; kind: TransactionKind; color: string }, id?: string) => { const c = await store.saveCategory(input, id); await refresh(); return c },
-    deleteCategory: (c: Category) => run(store.deleteCategory(c)),
+    saveGoal: async (input: store.GoalInput, id?: string) => { await run(() => store.saveGoal(need(), input, id)) },
+    deleteGoal: (g: Goal) => run(() => store.deleteGoal(g.id)),
+    saveBudget: async (category: string, amount: number) => { await run(() => store.saveBudget(need(), category, amount)) },
+    deleteBudget: (b: Budget) => run(() => store.deleteBudget(b.id)),
+    saveCategory: async (input: { name: string; kind: TransactionKind; color: string }, id?: string) => { guard(); const c = await store.saveCategory(input, id); await refresh(); return c },
+    deleteCategory: (c: Category) => run(() => store.deleteCategory(c)),
   }
 }
 export type Finance = ReturnType<typeof useFinance>

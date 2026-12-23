@@ -99,7 +99,10 @@ function offlineApp(base: string, api: string): Plugin {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), ['VITE_', 'BASE_'])
+  // Vendas: só ligam quando o servidor de assinaturas está configurado. Sem isso, o app sai completo e sem conta.
+  const sales = !!env.VITE_API_URL, missing = ['VITE_API_KEY', 'VITE_LICENSE_KEY'].filter(k => sales && !env[k])
+  if (missing.length) throw new Error(`VITE_API_URL está preenchido, então também faltam: ${missing.join(', ')}. Veja supabase/LEIA-ME.md.`)
   // BASE_PATH=/ quando o app tiver domínio próprio; no GitHub Pages ele mora em /Gestao/.
   const base = env.BASE_PATH || '/Gestao/'
-  return { base, plugins: [react(), offlineApp(base, env.VITE_API_URL ? new URL(env.VITE_API_URL).origin : '')], build: { chunkSizeWarningLimit: 700 } }
+  return { base, define: { __SALES__: JSON.stringify(sales) }, plugins: [react(), offlineApp(base, sales ? new URL(env.VITE_API_URL).origin : '')], build: { chunkSizeWarningLimit: 700 } }
 })

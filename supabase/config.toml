@@ -1,0 +1,27 @@
+# Configuração do servidor de assinaturas (Supabase). O passo a passo está em supabase/LEIA-ME.md.
+project_id = "finora"
+
+[functions.conta]
+verify_jwt = false # a própria função confere a sessão da pessoa
+
+[functions.pagamentos]
+verify_jwt = false # quem chama é o Asaas; a função confere a senha combinada com ele
+
+[auth]
+enable_signup = true
+minimum_password_length = 12
+
+[auth.email]
+enable_signup = true
+enable_confirmations = true
+otp_length = 6
+otp_expiry = 900
+
+# Conta nova recebe o primeiro modelo; quem já tem conta recebe o segundo. Os dois levam só o código, sem link.
+[auth.email.template.confirmation]
+subject = "Seu código: {{ .Token }}"
+content_path = "./supabase/templates/codigo.html"
+
+[auth.email.template.magic_link]
+subject = "Seu código: {{ .Token }}"
+content_path = "./supabase/templates/codigo.html"

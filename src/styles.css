@@ -453,6 +453,33 @@ input[type=checkbox]:disabled{opacity:.6}
 .storage-status span{font-size:13px;color:var(--soft)}
 .storage-status.ok{border:1px solid rgba(0,168,136,.4);background:rgba(0,168,136,.12);color:#62e3c1}
 .storage-status.warn{border:1px solid rgba(210,142,5,.4);background:rgba(210,142,5,.12);color:var(--amber)}
+/* assinatura */
+.plan-page{display:grid;gap:14px;max-width:880px}
+.plan-status{display:flex;gap:14px;align-items:flex-start}
+.plan-status>div{flex:1;min-width:0;display:grid;gap:8px;justify-items:start}
+.plan-status h2{font-size:19px}
+.plan-status p{color:var(--soft)}
+.plan-status .button{margin-top:4px}
+.plan-icon{display:grid;place-items:center;width:42px;height:42px;flex:none;border-radius:12px;background:rgba(155,77,255,.16);color:var(--violet)}
+.plan-status.ok .plan-icon{background:rgba(0,168,136,.16);color:var(--green)}
+.plan-status.warn .plan-icon{background:rgba(210,142,5,.16);color:var(--amber)}
+.plan-cards{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.plan-card{display:grid;gap:11px;align-content:start;padding:20px}
+.plan-card.best{border-color:var(--purple)}
+.plan-name{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:28px}
+.plan-name h2{font-size:17px}
+.plan-name em{padding:3px 10px;border-radius:99px;background:rgba(61,220,159,.14);color:var(--green);font-size:12.5px;font-style:normal;font-weight:600}
+.plan-price{color:var(--soft)}
+.plan-price strong{font:600 30px var(--title);color:var(--text)}
+.plan-more{display:grid;gap:15px}
+.plan-list{display:grid;grid-template-columns:1fr 1fr;gap:9px 18px;margin:0;padding:0;list-style:none;color:var(--soft)}
+.plan-list li{display:flex;gap:9px}
+.plan-list svg{flex:none;margin-top:2px;color:var(--green)}
+.plan-more>p{display:flex;gap:9px;line-height:1.5}
+.plan-more>p svg{flex:none;margin-top:2px}
+.plan-page a:not(.button),.modal p a{color:var(--violet)}
+.code-input{font:600 26px var(--title)!important;letter-spacing:.4em;text-align:center;padding-left:.8em!important}
+.inline-actions.between{justify-content:space-between}
 /* relatório */
 .data-actions{display:flex;flex-wrap:wrap;gap:8px}
 .report-head h1{font-size:20px}
@@ -720,6 +747,9 @@ input[type=checkbox]:disabled{opacity:.6}
   .item-row .item-desc{grid-column:1/-1}
   .items-legend{display:none}
   .capture-btn{padding:22px 8px}
+  .plan-cards,.plan-list{grid-template-columns:1fr}
+  .plan-account .inline-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .plan-account .inline-actions .button{padding:0 6px;font-size:14px;gap:6px}
 }
 @media screen and (max-width:389px){
   .month-button .long{display:none}
